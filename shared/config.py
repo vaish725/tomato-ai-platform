@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 # name -> (OpenAI-compatible base URL, default model)
 PROVIDER_DEFAULTS = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai",
-               "gemini-flash-latest"),
+               "gemini-flash-lite-latest"),
     "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-20b"),
 }
 
