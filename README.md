@@ -1,0 +1,24 @@
+# Tomato AI Platform
+
+OpenAI-compatible LLM gateway.
+
+## Setup
+```
+cp .env.example .env   # add provider keys
+docker compose up --build
+```
+
+## Tests
+```
+pip install -r requirements.txt
+python -m pytest
+```
+
+## Test logins
+With `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/team` returns a new API key.
+
+## Status
+| Feature | State |
+|---|---|
+| Chat completions, streaming, tool calls, team keys | Done |
+| Routing, fallback, budgets, cache, guardrails, prompts, traces, agent | Pending |

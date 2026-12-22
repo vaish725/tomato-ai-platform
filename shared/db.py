@@ -1,0 +1,49 @@
+"""Control plane tables and API key helpers."""
+import hashlib
+import secrets
+
+from sqlalchemy import JSON, ForeignKey, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    # Null means unlimited
+    rpm: Mapped[int | None]
+    budget_inr: Mapped[float | None]
+    blocked_topics: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"))
+    # Only the hash is stored, so a database leak exposes no usable keys
+    key_hash: Mapped[str] = mapped_column(unique=True, index=True)
+
+
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def create_team(session: AsyncSession, **fields) -> str:
+    """Create a team with one key and return the plaintext key once."""
+    team = Team(**fields)
+    session.add(team)
+    await session.flush()
+    key = "tm-" + secrets.token_urlsafe(32)
+    session.add(ApiKey(team_id=team.id, key_hash=hash_key(key)))
+    await session.commit()
+    return key
+
+
+async def team_for_key(session: AsyncSession, key: str) -> Team | None:
+    query = select(Team).join(ApiKey, ApiKey.team_id == Team.id)
+    return await session.scalar(query.where(ApiKey.key_hash == hash_key(key)))
