@@ -19,6 +19,8 @@ class Team(Base):
     rpm: Mapped[int | None]
     budget_inr: Mapped[float | None]
     blocked_topics: Mapped[list] = mapped_column(JSON, default=list)
+    # Routing policy: cheapest, fastest or quality
+    policy: Mapped[str] = mapped_column(default="fastest")
 
 
 class ApiKey(Base):
