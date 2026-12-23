@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from services.gateway import providers
 from services.gateway.main import create_app
 from shared.config import load_settings
 
@@ -66,3 +67,15 @@ def test_streaming(client):
 
 def test_messages_required(client):
     assert chat(client, messages=[]).status_code == 400
+
+
+def test_circuit_half_open():
+    now = [100.0]
+    state = providers.Health(1, clock=lambda: now[0])
+    for _ in range(providers.FAILURE_THRESHOLD):
+        state.failure()
+    assert not state.allow()
+    now[0] += providers.COOLDOWN
+    assert state.allow() and not state.allow()  # exactly one probe
+    state.success(1)
+    assert state.allow() and not state.open
