@@ -5,10 +5,14 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from jsonschema.exceptions import SchemaError
 from redis.asyncio import from_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from services.gateway import eval_hooks
+from services.gateway.guardrails import (add_usage_blocks, as_sse,
+                                         blocked_topic, output_validator,
+                                         redact_body, repair_body, violation)
 from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
 from services.gateway.providers import Health, chain_for, route
@@ -77,6 +81,16 @@ def create_app(settings: Settings | None = None,
             body = None
         if not isinstance(body, dict) or not body.get("messages"):
             return error(400, "messages is required", "invalid_request_error")
+        # Redact first: everything below only ever sees masked text
+        body = redact_body(body)
+        if topic := blocked_topic(body["messages"], team.blocked_topics):
+            return error(400, f"Topic '{topic}' is blocked for this team",
+                         "content_policy_violation")
+        try:
+            validator = output_validator(body)
+        except (ValueError, SchemaError):
+            return error(400, "Invalid response_format schema",
+                         "invalid_request_error")
         if not settings.providers:
             return error(503, "No provider configured", "api_error")
 
@@ -84,30 +98,82 @@ def create_app(settings: Settings | None = None,
                           settings.providers, breakers)
         # Test header: "fail-provider=<name>"
         chaos = request.headers.get("x-tomato-chaos", "")
-        reply = await route(
-            app.state.client, chain, body, breakers,
-            chaos.removeprefix("fail-provider="),
-            # Simulated failures trip breakers only on test deployments
-            record_chaos=settings.eval_hooks)
-        if reply is None:
-            return error(503, "All providers are unavailable", "api_error")
+        async def ask(request_body: dict):
+            return await route(
+                app.state.client, chain, request_body, breakers,
+                chaos.removeprefix("fail-provider="),
+                # Simulated failures trip breakers only on test deployments
+                record_chaos=settings.eval_hooks)
 
-        headers = {
-            "x-tomato-provider": reply.provider.name,
-            "x-tomato-fallback": str(reply.provider != chain[0]).lower(),
-        }
-        async def record(usage: dict):
-            tokens, cost = price(usage, reply.provider, settings.usd_inr)
+        async def record(provider, usage: dict):
+            tokens, cost = price(usage, provider, settings.usd_inr)
             async with app.state.sessions() as session:
                 await add_usage(session, team.id, tokens, cost)
 
-        if reply.upstream is None:
-            if 200 <= reply.status < 300:
-                content = json.loads(reply.content)
-                await record(content.get("usage") or estimate(
-                    body["messages"], len(reply.content)))
-            return Response(reply.content, reply.status, headers,
+        def reply_headers(reply):
+            return {"x-tomato-provider": reply.provider.name,
+                    "x-tomato-fallback": str(reply.provider != chain[0]).lower()}
+
+        def passthrough(reply):
+            if reply is None:
+                return error(503, "All providers are unavailable", "api_error")
+            return Response(reply.content, reply.status, reply_headers(reply),
                             media_type="application/json")
+
+        async def structured():
+            """Validate JSON output, with one repair retry."""
+            # The whole answer is needed to validate, so never stream upstream
+            current = {k: v for k, v in body.items()
+                       if k not in ("stream", "stream_options")}
+            spent: dict = {}
+            for attempt in range(2):
+                reply = await ask(current)
+                if reply is None:
+                    return passthrough(reply)
+                if 200 <= reply.status < 300:
+                    completion = json.loads(reply.content)
+                    usage = completion.get("usage") or estimate(
+                        current["messages"], len(reply.content))
+                    await record(reply.provider, usage)
+                    spent = add_usage_blocks(spent, usage)
+                    bad = [(c["message"], violation(validator, c["message"]))
+                           for c in completion["choices"]]
+                    bad = [(msg, why) for msg, why in bad if why]
+                    if not bad:
+                        break
+                    content, problem = bad[0][0].get("content") or "", bad[0][1]
+                elif (reply.status == 400
+                      and b"json_validate_failed" in reply.content):
+                    # Groq checks the schema itself and reports it as a 400
+                    failed = json.loads(reply.content).get("error", {})
+                    content = failed.get("failed_generation") or ""
+                    problem = failed.get("message") or "invalid JSON"
+                else:
+                    return passthrough(reply)
+                current = repair_body(current, content, problem)
+            else:
+                return error(422, f"Output failed validation: {problem}",
+                             "output_validation_failed")
+
+            completion["usage"] = spent
+            headers = {**reply_headers(reply),
+                       "x-tomato-repaired": str(attempt > 0).lower()}
+            if body.get("stream"):
+                options = body.get("stream_options") or {}
+                return StreamingResponse(
+                    as_sse(completion, bool(options.get("include_usage"))),
+                    headers=headers, media_type="text/event-stream")
+            return JSONResponse(completion, headers=headers)
+
+        if validator:
+            return await structured()
+        reply = await ask(body)
+        if reply is None or reply.upstream is None:
+            if reply and 200 <= reply.status < 300:
+                content = json.loads(reply.content)
+                await record(reply.provider, content.get("usage") or estimate(
+                    body["messages"], len(reply.content)))
+            return passthrough(reply)
 
         async def relay():
             # Pass SSE bytes through untouched, including tool call deltas
@@ -124,8 +190,9 @@ def create_app(settings: Settings | None = None,
 
         options = body.get("stream_options") or {}
         stream = metered(relay(), bool(options.get("include_usage")),
-                         body["messages"], record)
-        return StreamingResponse(stream, headers=headers,
+                         body["messages"],
+                         lambda usage: record(reply.provider, usage))
+        return StreamingResponse(stream, headers=reply_headers(reply),
                                  media_type="text/event-stream")
 
     return app

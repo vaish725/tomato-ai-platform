@@ -7,6 +7,7 @@ from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
 from services.gateway import providers
+from services.gateway.guardrails import redact
 from services.gateway.limits import price
 from services.gateway.main import create_app
 from shared.config import load_settings
@@ -22,6 +23,10 @@ FAILS: dict = {}
 CALLS: list = []
 
 
+# Scripted reply texts for structured output tests, consumed in order
+REPLIES: list = []
+
+
 def fake_provider(request: httpx.Request) -> httpx.Response:
     CALLS.append(request.url.host)
     fail = FAILS.get(request.url.host)
@@ -35,6 +40,11 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, content=SSE.replace(done, USAGE_EVENT + done))
     # Echo what was forwarded so tests can assert on it
+    if REPLIES:
+        message = {"role": "assistant", "content": REPLIES.pop(0)}
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": message}], "usage": USAGE,
+            "sent": body})
     return httpx.Response(200, json={"host": request.url.host, "sent": body,
                                      "usage": USAGE})
 
@@ -43,6 +53,7 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
 def client(tmp_path, monkeypatch):
     FAILS.clear()
     CALLS.clear()
+    REPLIES.clear()
     monkeypatch.setattr(providers, "BACKOFF", 0)
     settings = load_settings({
         "DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/t.db",
@@ -198,4 +209,67 @@ def test_price():
     tokens, cost = price(USAGE, groq, 90)
     assert tokens == 150
     assert cost == pytest.approx((100 * 0.075 + 50 * 0.30) * 90 / 1e6)
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("call 9876543210", "call [PHONE]"),
+    ("+91 98765-43210.", "[PHONE]."),
+    ("mail a.b+1@tomato.co.in now", "mail [EMAIL] now"),
+    ("PAN ABCDE1234F", "PAN [PAN]"),
+    ("aadhaar 2345 6789 0123", "aadhaar [AADHAAR]"),
+    ("order 12345, Rs 4500, call_9876543210", None),
+])
+def test_redact(text, masked):
+    assert redact(text) == (masked or text)
+
+
+def test_pii_never_reaches_provider(client):
+    content = [{"type": "text", "text": "I am a@b.com"}]
+    sent = chat(client, messages=[{"role": "user", "content": content}])
+    assert sent.json()["sent"]["messages"][0]["content"][0]["text"] == (
+        "I am [EMAIL]")
+
+
+def test_blocked_topic(client):
+    key = new_key(client, blocked_topics=["politics"])
+    say = lambda role, text: chat(
+        client, key, messages=[{"role": role, "content": text},
+                               {"role": "user", "content": "hello"}])
+    blocked = say("user", "Talk Politics")
+    assert blocked.status_code == 400
+    assert blocked.json()["error"]["type"] == "content_policy_violation"
+    assert CALLS == []
+    assert say("system", "Never discuss politics").status_code == 200
+
+
+SCHEMA = {"type": "json_schema", "json_schema": {"name": "r", "schema": {
+    "type": "object", "required": ["ok"],
+    "properties": {"ok": {"type": "boolean"}}}}}
+
+
+def test_schema_repair(client):
+    REPLIES.extend(["nope", '{"ok": true}'])
+    response = chat(client, response_format=SCHEMA)
+    assert response.headers["x-tomato-repaired"] == "true"
+    assert response.json()["usage"]["total_tokens"] == 300  # both attempts
+    assert "rejected" in response.json()["sent"]["messages"][-1]["content"]
+
+
+def test_schema_gives_up_after_one_retry(client):
+    REPLIES.extend(["{}", "{}", '{"ok": true}'])
+    response = chat(client, response_format=SCHEMA)
+    assert response.status_code == 422 and len(CALLS) == 2
+
+
+def test_schema_with_stream(client):
+    REPLIES.append('{"ok": true}')
+    response = chat(client, response_format=SCHEMA, stream=True)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.text.endswith("data: [DONE]\n\n")
+    assert '\\"ok\\": true' in response.text
+
+
+def test_bad_schema(client):
+    bad = {"type": "json_schema", "json_schema": {"schema": {"type": 5}}}
+    assert chat(client, response_format=bad).status_code == 400
 
