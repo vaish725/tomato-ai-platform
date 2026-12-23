@@ -3,13 +3,17 @@ import json
 
 import httpx
 import pytest
+from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
 from services.gateway import providers
+from services.gateway.limits import price
 from services.gateway.main import create_app
 from shared.config import load_settings
 
 SSE = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+USAGE = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}
+USAGE_EVENT = b'data: {"choices":[],"usage":%s}\n\n' % json.dumps(USAGE).encode()
 
 
 GEMINI, GROQ = "generativelanguage.googleapis.com", "api.groq.com"
@@ -27,9 +31,12 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
         return httpx.Response(fail, json={"error": {}})
     body = json.loads(request.content)
     if body.get("stream"):
-        return httpx.Response(200, content=SSE)
+        done = b"data: [DONE]"
+        return httpx.Response(
+            200, content=SSE.replace(done, USAGE_EVENT + done))
     # Echo what was forwarded so tests can assert on it
-    return httpx.Response(200, json={"host": request.url.host, "sent": body})
+    return httpx.Response(200, json={"host": request.url.host, "sent": body,
+                                     "usage": USAGE})
 
 
 @pytest.fixture
@@ -42,7 +49,8 @@ def client(tmp_path, monkeypatch):
         "ENABLE_EVAL_HOOKS": "true",
         "GEMINI_API_KEY": "x", "GROQ_API_KEY": "y",
     })
-    app = create_app(settings, httpx.MockTransport(fake_provider))
+    app = create_app(settings, httpx.MockTransport(fake_provider),
+                     FakeAsyncRedis())
     with TestClient(app) as c:
         yield c
 
@@ -81,7 +89,14 @@ def test_routing_and_tools(client):
 def test_streaming(client):
     response = chat(client, stream=True)
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.content == SSE
+    # The usage chunk is hidden unless requested
+    assert response.content.replace(b"\n\n\n", b"\n\n") == SSE
+
+
+def test_stream_usage_on_request(client):
+    response = chat(client, stream=True,
+                    stream_options={"include_usage": True})
+    assert USAGE_EVENT in response.content
 
 
 def test_messages_required(client):
@@ -144,3 +159,43 @@ def test_history_crosses_providers():
     assert "extra_content" in signed["messages"][0]["tool_calls"][0]
     plain = providers.adapt(signed, groq)
     assert "extra_content" not in plain["messages"][0]["tool_calls"][0]
+
+
+def new_key(client, **limits):
+    return client.post("/api/eval/team", json=limits).json()["api_key"]
+
+
+def test_rpm(client):
+    key = new_key(client, rpm=2)
+    codes = [chat(client, key).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert chat(client, key).headers["retry-after"] == "60"
+    # The limit is per key
+    assert chat(client, new_key(client, rpm=2)).status_code == 200
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("limit", [{"token_budget": 150},
+                                   {"budget_inr": 0.001}])
+def test_budget(client, limit, stream):
+    key = new_key(client, **limit)
+    assert chat(client, key, stream=stream).status_code == 200
+    blocked = chat(client, key, stream=stream)
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["type"] == "budget_exceeded"
+
+
+def test_failed_calls_are_free(client):
+    key = new_key(client, token_budget=1)
+    FAILS[GROQ] = 400
+    assert chat(client, key).status_code == 400
+    FAILS.clear()
+    assert chat(client, key).status_code == 200
+
+
+def test_price():
+    groq = load_settings({"GROQ_API_KEY": "y"}).providers["groq"]
+    tokens, cost = price(USAGE, groq, 90)
+    assert tokens == 150
+    assert cost == pytest.approx((100 * 0.075 + 50 * 0.30) * 90 / 1e6)
+

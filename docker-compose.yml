@@ -9,12 +9,17 @@ services:
       test: pg_isready -U tomato
       interval: 2s
       retries: 15
+  redis:
+    image: redis:7-alpine
   gateway:
     build: .
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
     ports: ["8000:8000"]
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_started
