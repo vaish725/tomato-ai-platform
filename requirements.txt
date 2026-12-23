@@ -4,6 +4,7 @@ httpx
 sqlalchemy[asyncio]
 asyncpg
 redis
+jsonschema
 # tests
 pytest
 aiosqlite
