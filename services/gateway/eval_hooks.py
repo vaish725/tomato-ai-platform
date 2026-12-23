@@ -10,6 +10,7 @@ router = APIRouter(prefix="/api/eval")
 class TeamRequest(BaseModel):
     rpm: int | None = None
     budget_inr: float | None = None
+    token_budget: int | None = None
     blocked_topics: list[str] = []
 
 

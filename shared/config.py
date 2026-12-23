@@ -3,12 +3,13 @@ import os
 from dataclasses import dataclass, field
 
 # name -> (OpenAI-compatible base URL, default model,
-#          cost rank (1 = cheapest), quality rank (1 = best), typical seconds)
+#          USD per 1M input and output tokens, quality rank (1 = best),
+#          typical seconds)
 PROVIDER_DEFAULTS = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai",
-               "gemini-flash-lite-latest", 2, 1, 2.0),
+               "gemini-flash-lite-latest", 0.25, 1.50, 1, 2.0),
     "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-20b",
-             1, 2, 0.5),
+             0.075, 0.30, 2, 0.5),
 }
 
 
@@ -18,7 +19,8 @@ class Provider:
     base_url: str
     api_key: str
     model: str
-    cost_rank: int
+    input_usd: float
+    output_usd: float
     quality_rank: int
     latency: float
 
@@ -28,6 +30,8 @@ class Settings:
     database_url: str
     eval_hooks: bool = False
     providers: dict[str, Provider] = field(default_factory=dict)
+    redis_url: str = "redis://localhost:6379/0"
+    usd_inr: float = 90
 
 
 def load_settings(env=os.environ) -> Settings:
@@ -42,4 +46,6 @@ def load_settings(env=os.environ) -> Settings:
     url = env.get("DATABASE_URL", "sqlite+aiosqlite:///tomato.db")
     url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
     hooks = env.get("ENABLE_EVAL_HOOKS", "").lower() == "true"
-    return Settings(url, hooks, providers)
+    return Settings(url, hooks, providers,
+                    env.get("REDIS_URL") or Settings.redis_url,
+                    float(env.get("USD_INR") or Settings.usd_inr))

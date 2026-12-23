@@ -2,7 +2,7 @@
 import hashlib
 import secrets
 
-from sqlalchemy import JSON, ForeignKey, select
+from sqlalchemy import JSON, ForeignKey, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -18,6 +18,10 @@ class Team(Base):
     # Null means unlimited
     rpm: Mapped[int | None]
     budget_inr: Mapped[float | None]
+    token_budget: Mapped[int | None]
+    # Running totals, checked against the budgets on every request
+    tokens_used: Mapped[int] = mapped_column(default=0)
+    spent_inr: Mapped[float] = mapped_column(default=0)
     blocked_topics: Mapped[list] = mapped_column(JSON, default=list)
     # Routing policy: cheapest, fastest or quality
     policy: Mapped[str] = mapped_column(default="fastest")
@@ -49,3 +53,12 @@ async def create_team(session: AsyncSession, **fields) -> str:
 async def team_for_key(session: AsyncSession, key: str) -> Team | None:
     query = select(Team).join(ApiKey, ApiKey.team_id == Team.id)
     return await session.scalar(query.where(ApiKey.key_hash == hash_key(key)))
+
+
+async def add_usage(session: AsyncSession, team_id: int, tokens: int,
+                    cost: float):
+    # Increment in SQL so concurrent requests do not overwrite each other
+    await session.execute(update(Team).where(Team.id == team_id).values(
+        tokens_used=Team.tokens_used + tokens,
+        spent_inr=Team.spent_inr + cost))
+    await session.commit()

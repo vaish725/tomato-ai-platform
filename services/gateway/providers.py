@@ -70,7 +70,7 @@ def chain_for(model: str, policy: str, providers: dict[str, Provider],
     if model in POLICIES:
         policy = model
     keys = {
-        "cheapest": lambda p: p.cost_rank,
+        "cheapest": lambda p: p.input_usd + p.output_usd,
         "fastest": lambda p: health[p.name].latency,
         "quality": lambda p: p.quality_rank,
     }
@@ -98,7 +98,12 @@ def adapt(body: dict, provider: Provider) -> dict:
         if provider.name != "gemini":
             message.pop("extra_content", None)
         messages.append(message)
-    return {**body, "model": provider.model, "messages": messages}
+    body = {**body, "model": provider.model, "messages": messages}
+    if body.get("stream"):
+        # Streams report token counts only when asked
+        body["stream_options"] = {**(body.get("stream_options") or {}),
+                                  "include_usage": True}
+    return body
 
 
 async def call(client: httpx.AsyncClient, provider: Provider,
