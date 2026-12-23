@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from services.gateway import eval_hooks
-from services.gateway.providers import select_provider, send
+from services.gateway.providers import Health, chain_for, route
 from shared.config import Settings, load_settings
 from shared.db import Base, team_for_key
 
@@ -29,19 +29,23 @@ def create_app(settings: Settings | None = None,
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         # One shared client reuses connections and keeps overhead low
         app.state.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(60, connect=5), transport=transport)
+            timeout=httpx.Timeout(20, connect=5), transport=transport)
         yield
         await app.state.client.aclose()
         await engine.dispose()
 
     app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
     app.state.settings = settings
+    # Breaker state lives in this process
+    breakers = {n: Health(p.latency) for n, p in settings.providers.items()}
     if settings.eval_hooks:
         app.include_router(eval_hooks.router)
 
     @app.get("/health")
     async def health():
-        return {"status": "ok"}
+        circuits = {n: "open" if h.open else "closed"
+                    for n, h in breakers.items()}
+        return {"status": "ok", "circuits": circuits}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
@@ -62,25 +66,40 @@ def create_app(settings: Settings | None = None,
         if not settings.providers:
             return error(503, "No provider configured", "api_error")
 
-        provider = select_provider(body.get("model", ""), settings.providers)
-        try:
-            upstream = await send(app.state.client, provider, body)
-            if not (body.get("stream") and upstream.is_success):
-                content = await upstream.aread()
-                await upstream.aclose()
-                return Response(content, upstream.status_code,
-                                media_type="application/json")
-        except httpx.HTTPError:
-            return error(502, f"{provider.name} is unavailable", "api_error")
+        chain = chain_for(body.get("model", ""), team.policy,
+                          settings.providers, breakers)
+        # Test header: "fail-provider=<name>"
+        chaos = request.headers.get("x-tomato-chaos", "")
+        reply = await route(
+            app.state.client, chain, body, breakers,
+            chaos.removeprefix("fail-provider="),
+            # Simulated failures trip breakers only on test deployments
+            record_chaos=settings.eval_hooks)
+        if reply is None:
+            return error(503, "All providers are unavailable", "api_error")
+
+        headers = {
+            "x-tomato-provider": reply.provider.name,
+            "x-tomato-fallback": str(reply.provider != chain[0]).lower(),
+        }
+        if reply.upstream is None:
+            return Response(reply.content, reply.status, headers,
+                            media_type="application/json")
 
         async def relay():
             # Pass SSE bytes through untouched, including tool call deltas
             try:
-                async for chunk in upstream.aiter_bytes():
+                yield reply.content
+                async for chunk in reply.chunks:
                     yield chunk
+            except httpx.HTTPError:
+                # Bytes are already out, so no fallback: report in-stream
+                breakers[reply.provider.name].failure()
+                yield b'data: {"error":{"message":"stream interrupted"}}\n\n'
             finally:
-                await upstream.aclose()
+                await reply.upstream.aclose()
 
-        return StreamingResponse(relay(), media_type="text/event-stream")
+        return StreamingResponse(relay(), headers=headers,
+                                 media_type="text/event-stream")
 
     return app
