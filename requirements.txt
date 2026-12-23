@@ -3,6 +3,8 @@ uvicorn[standard]
 httpx
 sqlalchemy[asyncio]
 asyncpg
+redis
 # tests
 pytest
 aiosqlite
+fakeredis
