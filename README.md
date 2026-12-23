@@ -21,4 +21,5 @@ With `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/team` returns a new API key.
 | Feature | State |
 |---|---|
 | Chat completions, streaming, tool calls, team keys | Done |
-| Routing, fallback, budgets, cache, guardrails, prompts, traces, agent | Pending |
+| Routing policies, fallback, circuit breaker, chaos header | Done |
+| Budgets, cache, guardrails, prompts, traces, agent | Pending |
