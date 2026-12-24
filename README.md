@@ -24,4 +24,5 @@ With `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/team` returns a new API key.
 | Routing policies, fallback, circuit breaker, chaos header | Done |
 | Token and INR budgets, per-key rate limits, usage accounting | Done |
 | PII redaction, blocked topics, JSON schema repair | Done |
-| Cache, prompts, traces, agent | Pending |
+| Per-team semantic cache with TTL and hit rate (`GET /v1/cache/stats`) | Done |
+| Prompts, traces, agent | Pending |
