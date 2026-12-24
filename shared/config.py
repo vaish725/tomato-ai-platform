@@ -32,6 +32,9 @@ class Settings:
     providers: dict[str, Provider] = field(default_factory=dict)
     redis_url: str = "redis://localhost:6379/0"
     usd_inr: float = 90
+    # Cosine similarity needed for a semantic hit, and entry lifetime
+    cache_threshold: float = 0.96
+    cache_ttl: int = 3600
 
 
 def load_settings(env=os.environ) -> Settings:
@@ -48,4 +51,7 @@ def load_settings(env=os.environ) -> Settings:
     hooks = env.get("ENABLE_EVAL_HOOKS", "").lower() == "true"
     return Settings(url, hooks, providers,
                     env.get("REDIS_URL") or Settings.redis_url,
-                    float(env.get("USD_INR") or Settings.usd_inr))
+                    float(env.get("USD_INR") or Settings.usd_inr),
+                    float(env.get("CACHE_THRESHOLD")
+                          or Settings.cache_threshold),
+                    int(env.get("CACHE_TTL") or Settings.cache_ttl))
