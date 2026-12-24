@@ -1,5 +1,6 @@
 """Gateway tests against a scripted provider; no real model calls."""
 import json
+import time
 
 import httpx
 import pytest
@@ -27,7 +28,16 @@ CALLS: list = []
 REPLIES: list = []
 
 
+# Embeddings by text; unknown text gets a vector unlike all of these
+VECTORS = {"refund time?": [1, 0, 0], "when is my refund?": [0.99, 0.1, 0],
+           "cancel order?": [0, 1, 0]}
+
+
 def fake_provider(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/embeddings"):
+        text = json.loads(request.content)["input"]
+        vector = VECTORS.get(text, [0, 0, 1])
+        return httpx.Response(200, json={"data": [{"embedding": vector}]})
     CALLS.append(request.url.host)
     fail = FAILS.get(request.url.host)
     if isinstance(fail, Exception):
@@ -35,16 +45,21 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
     if fail:
         return httpx.Response(fail, json={"error": {}})
     body = json.loads(request.content)
+    if REPLIES:
+        message = {"role": "assistant", "content": REPLIES.pop(0)}
+        choice = {"index": 0, "message": message, "finish_reason": "stop"}
+        if body.get("stream"):
+            delta = {**choice, "delta": choice.pop("message")}
+            return httpx.Response(200, content=(
+                f"data: {json.dumps({'choices': [delta]})}\n\n"
+                "data: [DONE]\n\n"))
+        return httpx.Response(200, json={
+            "choices": [choice], "usage": USAGE, "sent": body})
     if body.get("stream"):
         done = b"data: [DONE]"
         return httpx.Response(
             200, content=SSE.replace(done, USAGE_EVENT + done))
     # Echo what was forwarded so tests can assert on it
-    if REPLIES:
-        message = {"role": "assistant", "content": REPLIES.pop(0)}
-        return httpx.Response(200, json={
-            "choices": [{"index": 0, "message": message}], "usage": USAGE,
-            "sent": body})
     return httpx.Response(200, json={"host": request.url.host, "sent": body,
                                      "usage": USAGE})
 
@@ -272,4 +287,56 @@ def test_schema_with_stream(client):
 def test_bad_schema(client):
     bad = {"type": "json_schema", "json_schema": {"schema": {"type": 5}}}
     assert chat(client, response_format=bad).status_code == 400
+
+
+def ask(client, key, text, **extra):
+    """One question; returns (cache header, response)."""
+    REPLIES[:] = ["answer"]
+    response = chat(client, key, messages=[{"role": "user", "content": text}],
+                    **extra)
+    return response.headers.get("x-tomato-cache"), response
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_semantic_hit(client, stream):
+    key = new_key(client)
+    assert ask(client, key, "refund time?", stream=stream)[0] == "miss"
+    outcome, response = ask(client, key, "when is my refund?", stream=stream)
+    assert outcome == "hit" and "answer" in response.text
+    assert ask(client, key, "cancel order?", stream=stream)[0] == "miss"
+    stats = client.get("/v1/cache/stats",
+                       headers={"Authorization": f"Bearer {key}"}).json()
+    assert stats == {"hits": 1, "misses": 2, "hit_rate": 1 / 3}
+
+
+def test_cache_is_per_team(client):
+    ask(client, new_key(client), "refund time?")
+    assert ask(client, new_key(client), "refund time?")[0] == "miss"
+
+
+@pytest.mark.parametrize("first,second", [
+    ("status of order 41", "status of order 42"),
+    ("can I cancel", "can I not cancel"),
+    ("mail a@b.com", "mail c@d.com"),
+])
+def test_no_false_hits(client, first, second):
+    key = new_key(client)
+    ask(client, key, first)
+    assert ask(client, key, second)[0] != "hit"
+
+
+def test_cache_bypass(client):
+    key = new_key(client)
+    ask(client, key, "refund time?")
+    tools = [{"type": "function", "function": {"name": "f"}}]
+    assert ask(client, key, "refund time?", tools=tools)[0] == "skip"
+    assert ask(client, key, "refund time?", chaos="groq")[0] == "skip"
+
+
+def test_cache_expires(client, monkeypatch):
+    key = new_key(client)
+    ask(client, key, "refund time?")
+    later = time.time() + 3601
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert ask(client, key, "refund time?")[0] == "miss"
 

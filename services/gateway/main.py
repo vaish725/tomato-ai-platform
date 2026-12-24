@@ -10,6 +10,8 @@ from redis.asyncio import from_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from services.gateway import eval_hooks
+from services.gateway.cache import (SemanticCache, cacheable_answer,
+                                    cached_completion)
 from services.gateway.guardrails import (add_usage_blocks, as_sse,
                                          blocked_topic, output_validator,
                                          redact_body, repair_body, violation)
@@ -40,6 +42,10 @@ def create_app(settings: Settings | None = None,
         app.state.client = httpx.AsyncClient(
             timeout=httpx.Timeout(20, connect=5), transport=transport)
         app.state.redis = redis or from_url(settings.redis_url)
+        app.state.cache = SemanticCache(
+            app.state.redis, app.state.client,
+            settings.providers.get("gemini"),
+            settings.cache_threshold, settings.cache_ttl)
         yield
         await app.state.client.aclose()
         await app.state.redis.aclose()
@@ -58,13 +64,23 @@ def create_app(settings: Settings | None = None,
                     for n, h in breakers.items()}
         return {"status": "ok", "circuits": circuits}
 
+    async def authenticate(request: Request):
+        scheme, _, key = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not key:
+            return None, key
+        async with app.state.sessions() as session:
+            return await team_for_key(session, key), key
+
+    @app.get("/v1/cache/stats")
+    async def cache_stats(request: Request):
+        team, _ = await authenticate(request)
+        if team is None:
+            return error(401, "Invalid API key", "authentication_error")
+        return await app.state.cache.stats(team.id)
+
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
-        scheme, _, key = request.headers.get("authorization", "").partition(" ")
-        team = None
-        if scheme.lower() == "bearer" and key:
-            async with app.state.sessions() as session:
-                team = await team_for_key(session, key)
+        team, key = await authenticate(request)
         if team is None:
             return error(401, "Invalid API key", "authentication_error")
         if await over_rpm(app.state.redis, hash_key(key), team.rpm):
@@ -98,6 +114,24 @@ def create_app(settings: Settings | None = None,
                           settings.providers, breakers)
         # Test header: "fail-provider=<name>"
         chaos = request.headers.get("x-tomato-chaos", "")
+        # Chaos tests must reach providers; clients can also opt out
+        found = None
+        if not chaos and request.headers.get("x-tomato-cache") != "off":
+            found = await app.state.cache.lookup(team.id, body)
+        if found and found.answer is not None:
+            hit = cached_completion(found.answer, body.get("model", ""))
+            hit_headers = {"x-tomato-cache": "hit"}
+            if body.get("stream"):
+                options = body.get("stream_options") or {}
+                return StreamingResponse(
+                    as_sse(hit, bool(options.get("include_usage"))),
+                    headers=hit_headers, media_type="text/event-stream")
+            return JSONResponse(hit, headers=hit_headers)
+
+        async def remember(completion: dict):
+            if found and (answer := cacheable_answer(completion)):
+                await app.state.cache.store(found, answer)
+
         async def ask(request_body: dict):
             return await route(
                 app.state.client, chain, request_body, breakers,
@@ -112,7 +146,8 @@ def create_app(settings: Settings | None = None,
 
         def reply_headers(reply):
             return {"x-tomato-provider": reply.provider.name,
-                    "x-tomato-fallback": str(reply.provider != chain[0]).lower()}
+                    "x-tomato-fallback": str(reply.provider != chain[0]).lower(),
+                    "x-tomato-cache": "miss" if found else "skip"}
 
         def passthrough(reply):
             if reply is None:
@@ -155,6 +190,7 @@ def create_app(settings: Settings | None = None,
                 return error(422, f"Output failed validation: {problem}",
                              "output_validation_failed")
 
+            await remember(completion)
             completion["usage"] = spent
             headers = {**reply_headers(reply),
                        "x-tomato-repaired": str(attempt > 0).lower()}
@@ -173,6 +209,7 @@ def create_app(settings: Settings | None = None,
                 content = json.loads(reply.content)
                 await record(reply.provider, content.get("usage") or estimate(
                     body["messages"], len(reply.content)))
+                await remember(content)
             return passthrough(reply)
 
         async def relay():
@@ -191,7 +228,8 @@ def create_app(settings: Settings | None = None,
         options = body.get("stream_options") or {}
         stream = metered(relay(), bool(options.get("include_usage")),
                          body["messages"],
-                         lambda usage: record(reply.provider, usage))
+                         lambda usage: record(reply.provider, usage),
+                         remember)
         return StreamingResponse(stream, headers=reply_headers(reply),
                                  media_type="text/event-stream")
 
