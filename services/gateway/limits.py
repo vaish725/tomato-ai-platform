@@ -56,9 +56,11 @@ def estimate(messages: list, output_chars: int) -> dict:
 
 
 async def metered(source: AsyncGenerator, keep_usage: bool, messages: list,
-                  record: Callable[[dict], Awaitable]):
+                  record: Callable[[dict], Awaitable],
+                  complete: Callable[[dict], Awaitable] | None = None):
     """Relay an SSE stream, recording its usage exactly once."""
     buffer, usage, chars, recorded = b"", None, 0, False
+    text, finish, tools = [], None, False
 
     async def settle():
         nonlocal recorded
@@ -76,6 +78,10 @@ async def metered(source: AsyncGenerator, keep_usage: bool, messages: list,
                 data = line[5:].strip() if line.startswith(b"data:") else b""
                 if data == b"[DONE]":
                     await settle()  # before the client sees the end
+                    if complete and not tools:
+                        await complete({"choices": [{
+                            "finish_reason": finish,
+                            "message": {"content": "".join(text)}}]})
                 elif data:
                     try:
                         event = json.loads(data)
@@ -84,6 +90,9 @@ async def metered(source: AsyncGenerator, keep_usage: bool, messages: list,
                     choices = event.get("choices") or []
                     for choice in choices:
                         delta = choice.get("delta") or {}
+                        text.append(delta.get("content") or "")
+                        finish = choice.get("finish_reason") or finish
+                        tools = tools or bool(delta.get("tool_calls"))
                         chars += len(delta.get("content") or "")
                         chars += len(json.dumps(delta.get("tool_calls") or ""))
                     if event.get("usage"):
