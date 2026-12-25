@@ -16,7 +16,8 @@ from services.agent.refund import answer, no_contacts
 from services.gateway.guardrails import redact
 from shared.config import Settings, load_settings
 from shared.db import (ApiKey, Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
-                       Team, Trace, create_team, issue_key, seed_orders)
+                       Team, Trace, create_team, issue_key, seed_orders,
+                       seed_sample)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 MAX_ROWS = 50_000  # newest rows considered for one metrics query
@@ -155,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with app.state.sessions() as session:
             await seed_orders(session)
+            await seed_sample(session)
         app.state.keys = {}  # team name -> key, for the built-in clients
         async with httpx.AsyncClient() as app.state.http:
             yield

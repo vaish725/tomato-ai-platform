@@ -431,12 +431,13 @@ def test_eval_run(client):
                "models": ["gemini-flash-lite-latest", "openai/gpt-oss-20b"]}
         assert control.post("/api/evals", headers=ADMIN,
                             json=run).status_code == 202
-        REPLIES.extend(["Yes.", "no", "yes", "no"])
-
         async def work():
             transport = httpx.ASGITransport(app=client.app)
             async with httpx.AsyncClient(transport=transport) as http:
                 sessions = client.app.state.sessions
+                # The seeded sample run is older, so it runs first
+                assert await run_pending(sessions, http, "http://gw")
+                REPLIES.extend(["Yes.", "no", "yes", "no"])
                 assert await run_pending(sessions, http, "http://gw")
                 assert not await run_pending(sessions, http, "http://gw")
         client.portal.call(work)

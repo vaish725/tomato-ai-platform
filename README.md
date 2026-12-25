@@ -33,6 +33,8 @@ PUT  /api/datasets/{name}          {"cases": [{"input": "...", "expected": "..."
 POST /api/evals                    {"prompt": "...", "dataset": "...", "versions": [1, 2], "models": ["..."]}
 GET  /api/evals
 ```
+A fresh install has a sample instruction, `support-reply-sample`, with two versions and one queued test that the worker runs.
+
 Use a prompt through the gateway with `"prompt": {"name": "...", "variables": {}}` in the request.
 
 ## Refund agent

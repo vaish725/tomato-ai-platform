@@ -1,6 +1,7 @@
 """Control plane tables and API key helpers."""
 import hashlib
 import re
+import time
 import secrets
 
 from sqlalchemy import JSON, ForeignKey, select, update
@@ -121,6 +122,38 @@ async def seed_orders(session: AsyncSession):
     if not await session.scalar(select(Order).limit(1)):
         session.add_all(Order(**dict(zip(fields, row))) for row in ORDERS)
         await session.commit()
+
+
+SAMPLE = "support-reply-sample"
+SAMPLE_VERSIONS = [
+    "You answer customer questions for Tomato, a food delivery app. "
+    "Be helpful.",
+    "You are Tomato's support assistant. Facts: delivery takes about 30 "
+    "minutes; online payment is by UPI or card; refunds can be requested "
+    "within 7 days of delivery. Answer from these facts in one short sentence.",
+]
+SAMPLE_CASES = [  # question, text the answer must contain
+    ("How long does delivery usually take?", "30"),
+    ("Which online payment options do you accept?", "UPI"),
+    ("How many days do I have to ask for a refund?", "7"),
+]
+
+
+async def seed_sample(session: AsyncSession):
+    """Example instruction and test, so a fresh install is not empty."""
+    if await session.get(Prompt, SAMPLE):
+        return
+    session.add(Prompt(name=SAMPLE, live=2))
+    session.add_all(PromptVersion(name=SAMPLE, version=n, template=text)
+                    for n, text in enumerate(SAMPLE_VERSIONS, 1))
+    dataset = SAMPLE + "-questions"
+    session.add(Dataset(name=dataset, cases=[
+        {"input": q, "expected": e, "variables": {}} for q, e in SAMPLE_CASES]))
+    # Queued, not scored: the worker produces real results
+    session.add(EvalRun(ts=time.time(), status="queued", config={
+        "prompt": SAMPLE, "dataset": dataset, "versions": [1, 2],
+        "models": ["gemini-flash-lite-latest", "openai/gpt-oss-20b"]}))
+    await session.commit()
 
 
 async def render_prompt(session: AsyncSession, ref: dict) -> tuple[str, str]:
