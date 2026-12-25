@@ -313,6 +313,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with app.state.sessions() as session:
                 team = await session.scalar(select(Team).where(
                     Team.name == name).limit(1))
+                if team:  # drop the key left by the previous process
+                    await session.execute(delete(ApiKey).where(
+                        ApiKey.team_id == team.id))
                 app.state.keys[name] = await (
                     issue_key(session, team) if team else create_team(
                         session, name=name, rpm=60, budget_inr=50))
