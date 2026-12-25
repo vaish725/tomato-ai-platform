@@ -1,7 +1,12 @@
 """Gateway data plane: OpenAI-compatible chat completions."""
+import asyncio
 import json
+import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
 
+import anyio
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -17,8 +22,8 @@ from services.gateway.guardrails import (add_usage_blocks, as_sse,
                                          redact_body, repair_body, violation)
 from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
-from services.gateway.providers import Health, chain_for, route
-from shared.config import Settings, load_settings
+from services.gateway.providers import POLICIES, Health, chain_for, route
+from shared.config import TRACE_STREAM, Settings, load_settings
 from shared.db import Base, add_usage, hash_key, team_for_key
 
 
@@ -47,6 +52,7 @@ def create_app(settings: Settings | None = None,
             settings.providers.get("gemini"),
             settings.cache_threshold, settings.cache_ttl)
         yield
+        await asyncio.gather(*publishing)  # do not drop traces on shutdown
         await app.state.client.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
@@ -64,6 +70,23 @@ def create_app(settings: Settings | None = None,
                     for n, h in breakers.items()}
         return {"status": "ok", "circuits": circuits}
 
+    publishing: set[asyncio.Task] = set()
+    app.state.publishing = publishing
+
+    async def publish(trace: dict):
+        try:
+            await app.state.redis.xadd(TRACE_STREAM, {"data": json.dumps(trace)},
+                                       maxlen=100_000, approximate=True)
+        except Exception:
+            logging.warning("trace %s lost: queue unavailable", trace["id"])
+
+    def emit(trace: dict, started: float):
+        """Queue the trace without making the request wait for it."""
+        trace["latency_ms"] = (time.perf_counter() - started) * 1000
+        task = asyncio.create_task(publish(trace))
+        publishing.add(task)
+        task.add_done_callback(publishing.discard)
+
     async def authenticate(request: Request):
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not key:
@@ -80,9 +103,54 @@ def create_app(settings: Settings | None = None,
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
+        started = time.perf_counter()
         team, key = await authenticate(request)
         if team is None:
             return error(401, "Invalid API key", "authentication_error")
+
+        trace = {
+            "id": uuid.uuid4().hex, "ts": time.time(), "team_id": team.id,
+            "route": team.policy, "provider": None, "model": None,
+            "status": 500, "prompt_tokens": 0, "completion_tokens": 0,
+            "cost_inr": 0.0, "cache": "skip", "fallback": False,
+            "stream": False, "prompt": "",
+        }
+        try:
+            response = await complete(request, team, key, trace)
+        except BaseException:
+            emit(trace, started)
+            raise
+
+        headers = response.headers
+        provider = settings.providers.get(headers.get("x-tomato-provider"))
+        if provider:
+            trace["provider"], trace["model"] = provider.name, provider.model
+        trace["status"] = trace.get("failed") or response.status_code
+        trace["fallback"] = headers.get("x-tomato-fallback") == "true"
+        trace["cache"] = headers.get("x-tomato-cache", "skip")
+        headers["x-tomato-trace"] = trace["id"]
+        if not isinstance(response, StreamingResponse):
+            trace.pop("failed", None)
+            emit(trace, started)
+            return response
+
+        body_iterator = response.body_iterator
+
+        async def traced():
+            try:
+                async for chunk in body_iterator:
+                    yield chunk
+            finally:
+                # Close first so usage is recorded even after a disconnect
+                with anyio.CancelScope(shield=True):
+                    await body_iterator.aclose()
+                trace["status"] = trace.pop("failed", trace["status"])
+                emit(trace, started)
+
+        response.body_iterator = traced()
+        return response
+
+    async def complete(request: Request, team, key: str, trace: dict):
         if await over_rpm(app.state.redis, hash_key(key), team.rpm):
             response = error(429, f"Rate limit of {team.rpm} requests per "
                              "minute exceeded", "rate_limit_exceeded")
@@ -99,6 +167,10 @@ def create_app(settings: Settings | None = None,
             return error(400, "messages is required", "invalid_request_error")
         # Redact first: everything below only ever sees masked text
         body = redact_body(body)
+        trace["stream"] = bool(body.get("stream"))
+        if body.get("model") in POLICIES:
+            trace["route"] = body["model"]
+        trace["prompt"] = str(body["messages"][-1].get("content") or "")[:2000]
         if topic := blocked_topic(body["messages"], team.blocked_topics):
             return error(400, f"Topic '{topic}' is blocked for this team",
                          "content_policy_violation")
@@ -141,6 +213,10 @@ def create_app(settings: Settings | None = None,
 
         async def record(provider, usage: dict):
             tokens, cost = price(usage, provider, settings.usd_inr)
+            prompt = usage.get("prompt_tokens") or 0
+            trace["prompt_tokens"] += prompt
+            trace["completion_tokens"] += tokens - prompt
+            trace["cost_inr"] += cost
             async with app.state.sessions() as session:
                 await add_usage(session, team.id, tokens, cost)
 
@@ -221,6 +297,7 @@ def create_app(settings: Settings | None = None,
             except httpx.HTTPError:
                 # Bytes are already out, so no fallback: report in-stream
                 breakers[reply.provider.name].failure()
+                trace["failed"] = 502
                 yield b'data: {"error":{"message":"stream interrupted"}}\n\n'
             finally:
                 await reply.upstream.aclose()
