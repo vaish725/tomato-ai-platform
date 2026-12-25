@@ -8,7 +8,7 @@ import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
-from services.agent.refund import answer, run_tool
+from services.agent.refund import answer, no_contacts, run_tool
 from services.control.main import create_app as control_app
 from services.control.main import percentile
 from services.gateway import providers
@@ -461,7 +461,7 @@ def test_refund_agent(client):
             async with httpx.AsyncClient(transport=transport) as http:
                 done = await answer(sessions, http, "http://gw", key,
                                     "asha", "refund ORD-1001")
-            assert done["reply"] == "Refunded." and len(done["trace_ids"]) == 2
+            assert done["reply"] == "Refunded." and len(done["calls"]) == 2
             assert done["steps"][0]["result"]["refund_status"] == "issued"
 
             async def attempt(order, customer="asha"):
@@ -474,3 +474,11 @@ def test_refund_agent(client):
             big = await attempt("ORD-1002")
             assert big["refund_status"] == "pending_review"
         client.portal.call(work)
+
+
+def test_made_up_contacts_are_blocked():
+    for bad in ["Call 1\u2011800\u2011555\u20111234", "mail a@b.com", "see www.x.in",
+                "+91 98765 43210"]:
+        assert no_contacts(bad).startswith("Sorry"), bad
+    for fine in ["ORD-1001 refunded Rs 3400.0", "Delivered 30 days ago", None]:
+        assert no_contacts(fine) == fine
