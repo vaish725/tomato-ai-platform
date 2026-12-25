@@ -8,6 +8,7 @@ import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
+from services.agent.refund import answer, run_tool
 from services.control.main import create_app as control_app
 from services.control.main import percentile
 from services.gateway import providers
@@ -51,7 +52,9 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
         return httpx.Response(fail, json={"error": {}})
     body = json.loads(request.content)
     if REPLIES:
-        message = {"role": "assistant", "content": REPLIES.pop(0)}
+        reply = REPLIES.pop(0)  # a dict is a whole message, such as tool calls
+        message = reply if isinstance(reply, dict) else {
+            "role": "assistant", "content": reply}
         choice = {"index": 0, "message": message, "finish_reason": "stop"}
         if body.get("stream"):
             delta = {**choice, "delta": choice.pop("message")}
@@ -442,3 +445,32 @@ def test_eval_run(client):
     assert [r["accuracy"] for r in done["results"]] == [1, 0, 1, 0]
     assert all(r["cost_inr"] > 0 and not r["errors"] for r in done["results"])
 
+
+
+def test_refund_agent(client):
+    call = {"id": "c1", "type": "function", "function": {
+        "name": "issue_refund", "arguments": '{"order_id": "ORD-1001"}'}}
+    key = client.post("/api/eval/team").json()["api_key"]
+    REPLIES.extend([{"role": "assistant", "tool_calls": [call]}, "Refunded."])
+    sessions = client.app.state.sessions
+    with TestClient(control_app(client.settings)) as control:
+        assert control.get("/api/agent/orders").status_code == 401
+
+        async def work():
+            transport = httpx.ASGITransport(app=client.app)
+            async with httpx.AsyncClient(transport=transport) as http:
+                done = await answer(sessions, http, "http://gw", key,
+                                    "asha", "refund ORD-1001")
+            assert done["reply"] == "Refunded." and len(done["trace_ids"]) == 2
+            assert done["steps"][0]["result"]["refund_status"] == "issued"
+
+            async def attempt(order, customer="asha"):
+                return await run_tool(sessions, customer, "issue_refund",
+                                      {"order_id": order})
+            assert "already" in (await attempt("ORD-1001"))["error"]
+            assert "no such" in (await attempt("ORD-2002"))["error"]
+            assert "in_transit" in (await attempt("ORD-1003"))["error"]
+            assert "window" in (await attempt("ORD-2001", "ravi"))["error"]
+            big = await attempt("ORD-1002")
+            assert big["refund_status"] == "pending_review"
+        client.portal.call(work)

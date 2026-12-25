@@ -4,15 +4,17 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from services.agent.refund import answer
 from shared.config import Settings, load_settings
-from shared.db import (Base, Dataset, EvalRun, Prompt, PromptVersion, Team,
-                       Trace)
+from shared.db import (Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
+                       Team, Trace, create_team, issue_key, seed_orders)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 MAX_ROWS = 50_000  # newest rows considered for one metrics query
@@ -78,6 +80,11 @@ class NewRun(BaseModel):
     models: list[str] = Field(min_length=1, max_length=5)
 
 
+class Question(BaseModel):
+    customer: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=2000)
+
+
 def as_dict(row) -> dict:
     return {c.name: getattr(row, c.name) for c in row.__table__.columns}
 
@@ -91,7 +98,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
-        yield
+        async with app.state.sessions() as session:
+            await seed_orders(session)
+        app.state.agent_key = None
+        async with httpx.AsyncClient() as app.state.http:
+            yield
         await engine.dispose()
 
     app = FastAPI(title="Tomato AI Control Plane", lifespan=lifespan)
@@ -193,5 +204,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runs = await session.scalars(
                 select(EvalRun).order_by(EvalRun.id.desc()).limit(limit))
             return [as_dict(run) for run in runs]
+
+    async def agent_key() -> str:
+        """One gateway team for the agent; a fresh key per process."""
+        if not app.state.agent_key:
+            async with app.state.sessions() as session:
+                team = await session.scalar(select(Team).where(
+                    Team.name == "refund-agent").limit(1))
+                app.state.agent_key = await (
+                    issue_key(session, team) if team else create_team(
+                        session, name="refund-agent", rpm=60, budget_inr=50))
+        return app.state.agent_key
+
+    @app.get("/api/agent/orders", dependencies=registry)
+    async def orders():
+        async with app.state.sessions() as session:
+            rows = await session.scalars(select(Order).order_by(Order.id))
+            return [as_dict(order) for order in rows]
+
+    @app.post("/api/agent/refund", dependencies=registry)
+    async def refund_agent(body: Question):
+        try:
+            return await answer(
+                app.state.sessions, app.state.http, settings.gateway_url,
+                await agent_key(), body.customer, body.message)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"Gateway call failed: {exc}"[:200])
 
     return app

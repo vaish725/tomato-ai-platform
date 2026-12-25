@@ -29,6 +29,14 @@
 <div class="scroll"><table id="teams"></table></div>
 <h2>Eval runs</h2>
 <div class="scroll"><table id="evals"></table></div>
+<h2>Refund agent</h2>
+<form id="agent">
+  <select id="customer"><option>asha</option><option>ravi</option></select>
+  <input id="message" size="50" value="Refund order ORD-1001, it arrived cold" required>
+  <button>Ask</button>
+</form>
+<pre id="reply" style="white-space: pre-wrap"></pre>
+<div class="scroll"><table id="orders"></table></div>
 <h2>Recent traces</h2>
 <div class="scroll"><table id="traces"></table></div>
 <script>
@@ -56,8 +64,12 @@
 
   async function load() {
     try {
-      const [m, traces, runs] = await Promise.all(
-        [get("/api/metrics?hours=" + $("hours").value), get("/api/traces"), get("/api/evals")]);
+      const [m, traces, runs, orders] = await Promise.all(
+        [get("/api/metrics?hours=" + $("hours").value), get("/api/traces"), get("/api/evals"),
+         get("/api/agent/orders")]);
+      table("orders", [["Order", o => o.id], ["Customer", o => o.customer], ["Item", o => o.item],
+        ["Amount", o => "Rs " + o.amount_inr], ["Status", o => o.status],
+        ["Delivered days ago", o => o.delivered_days_ago ?? "-"]], orders);
       $("tiles").replaceChildren(...[
         ["Requests", m.requests], ["p50 latency", Math.round(m.p50_ms) + " ms"],
         ["p95 latency", Math.round(m.p95_ms) + " ms"], ["Error rate", percent(m.error_rate)],
@@ -90,5 +102,20 @@
     }
   }
 
+  async function ask(event) {
+    event.preventDefault();
+    $("reply").textContent = "Thinking...";
+    const response = await fetch("/api/agent/refund", {
+      method: "POST",
+      headers: {Authorization: "Bearer " + $("token").value, "Content-Type": "application/json"},
+      body: JSON.stringify({customer: $("customer").value, message: $("message").value}),
+    });
+    const data = await response.json();
+    $("reply").textContent = response.ok ? [
+      ...data.steps.map(s => s.tool + " " + JSON.stringify(s.args) + " -> " + JSON.stringify(s.result)),
+      data.reply].join("\n") : "Failed: " + data.detail;
+  }
+
+  $("agent").addEventListener("submit", ask);
   $("login").addEventListener("submit", event => { event.preventDefault(); load(); });
 </script>
