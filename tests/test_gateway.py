@@ -14,6 +14,7 @@ from services.gateway import providers
 from services.gateway.guardrails import redact
 from services.gateway.limits import price
 from services.gateway.main import create_app
+from services.worker.evals import run_pending
 from services.worker.main import drain, ensure_group
 from shared.config import load_settings
 
@@ -389,4 +390,55 @@ def test_percentile():
     values = [float(n) for n in range(1, 101)]
     assert percentile(values, 50) == 50 and percentile(values, 95) == 95
     assert percentile([], 95) == 0
+
+
+ADMIN = {"Authorization": "Bearer root"}
+
+
+def add_version(control, template):
+    return control.post("/api/prompts/faq/versions", headers=ADMIN,
+                        json={"template": template}).json()["version"]
+
+
+def test_prompt_versions_and_promotion(client):
+    with TestClient(control_app(client.settings)) as control:
+        assert add_version(control, "v1 {{city}}") == 1
+        assert add_version(control, "v2 {{ city }}") == 2
+        ref = {"name": "faq", "variables": {"city": "Pune"}}
+        first = chat(client, prompt=ref)
+        assert first.headers["x-tomato-prompt"] == "faq@1"
+        assert first.json()["sent"]["messages"][0] == {
+            "role": "system", "content": "v1 Pune"}
+        assert "prompt" not in first.json()["sent"]
+        control.post("/api/prompts/faq/promote", headers=ADMIN,
+                     json={"version": 2})
+        # No restart: the next request picks up the new version
+        assert chat(client, prompt=ref).headers["x-tomato-prompt"] == "faq@2"
+    assert chat(client, prompt={"name": "faq"}).status_code == 400
+    assert chat(client, prompt={"name": "nope"}).status_code == 400
+
+
+def test_eval_run(client):
+    with TestClient(control_app(client.settings)) as control:
+        add_version(control, "one")
+        add_version(control, "two")
+        control.put("/api/datasets/d", headers=ADMIN, json={"cases": [
+            {"input": "q", "expected": "yes"}]})
+        run = {"prompt": "faq", "dataset": "d", "versions": [1, 2],
+               "models": ["gemini-flash-lite-latest", "openai/gpt-oss-20b"]}
+        assert control.post("/api/evals", headers=ADMIN,
+                            json=run).status_code == 202
+        REPLIES.extend(["Yes.", "no", "yes", "no"])
+
+        async def work():
+            transport = httpx.ASGITransport(app=client.app)
+            async with httpx.AsyncClient(transport=transport) as http:
+                sessions = client.app.state.sessions
+                assert await run_pending(sessions, http, "http://gw")
+                assert not await run_pending(sessions, http, "http://gw")
+        client.portal.call(work)
+        done = control.get("/api/evals", headers=ADMIN).json()[0]
+    assert done["status"] == "done"
+    assert [r["accuracy"] for r in done["results"]] == [1, 0, 1, 0]
+    assert all(r["cost_inr"] > 0 and not r["errors"] for r in done["results"])
 

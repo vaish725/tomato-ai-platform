@@ -5,6 +5,7 @@
 <style>
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { max-width: 1100px; margin: 0 auto; padding: 1rem; }
+  #login { margin-bottom: .75rem; }
   #tiles { display: flex; flex-wrap: wrap; gap: .75rem; }
   .tile { border: 1px solid #8884; border-radius: 8px; padding: .75rem 1rem; }
   .tile b { display: block; font-size: 1.5rem; }
@@ -26,6 +27,8 @@
 <div id="tiles"></div>
 <h2>Spend by team</h2>
 <div class="scroll"><table id="teams"></table></div>
+<h2>Eval runs</h2>
+<div class="scroll"><table id="evals"></table></div>
 <h2>Recent traces</h2>
 <div class="scroll"><table id="traces"></table></div>
 <script>
@@ -53,8 +56,8 @@
 
   async function load() {
     try {
-      const [m, traces] = await Promise.all(
-        [get("/api/metrics?hours=" + $("hours").value), get("/api/traces")]);
+      const [m, traces, runs] = await Promise.all(
+        [get("/api/metrics?hours=" + $("hours").value), get("/api/traces"), get("/api/evals")]);
       $("tiles").replaceChildren(...[
         ["Requests", m.requests], ["p50 latency", Math.round(m.p50_ms) + " ms"],
         ["p95 latency", Math.round(m.p95_ms) + " ms"], ["Error rate", percent(m.error_rate)],
@@ -68,6 +71,13 @@
       }));
       table("teams", [["Team", r => r.team + " #" + r.team_id], ["Requests", r => r.requests],
         ["Tokens", r => r.tokens], ["Spend", r => money(r.cost_inr)]], m.teams);
+      table("evals", [["Run", r => r.id], ["Status", r => r.status], ["Prompt", r => r.prompt],
+        ["Version", r => r.version ?? "-"], ["Model", r => r.model ?? "-"],
+        ["Accuracy", r => r.cases ? percent(r.accuracy) : "-"], ["Errors", r => r.errors ?? "-"],
+        ["p50 ms", r => r.cases ? Math.round(r.p50_ms) : "-"],
+        ["Cost", r => r.cases ? money(r.cost_inr) : "-"]],
+        runs.flatMap(run => (run.results.length ? run.results : [{}]).map(
+          result => ({...result, id: run.id, status: run.status, prompt: run.config.prompt}))));
       table("traces", [["Time", t => new Date(t.ts * 1000).toLocaleTimeString()],
         ["Team", t => t.team + " #" + t.team_id], ["Route", t => t.route],
         ["Provider", t => t.provider || "-"], ["Status", t => t.status],

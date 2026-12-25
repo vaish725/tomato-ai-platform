@@ -30,6 +30,7 @@ services:
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
       REDIS_URL: redis://redis:6379/0
+      GATEWAY_URL: http://gateway:8000
     restart: on-failure
     depends_on:
       postgres:

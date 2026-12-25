@@ -1,4 +1,4 @@
-"""Control plane: metrics, traces and the dashboard (admin token required)."""
+"""Control plane: metrics, traces, prompts, evals (admin token required)."""
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -6,11 +6,13 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from shared.config import Settings, load_settings
-from shared.db import Base, Team, Trace
+from shared.db import (Base, Dataset, EvalRun, Prompt, PromptVersion, Team,
+                       Trace)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 MAX_ROWS = 50_000  # newest rows considered for one metrics query
@@ -49,6 +51,35 @@ def summarize(traces: list[Trace], names: dict[int, str]) -> dict:
         "cost_inr": sum(t.cost_inr for t in traces),
         "teams": sorted(teams.values(), key=lambda r: -r["cost_inr"]),
     }
+
+
+class NewVersion(BaseModel):
+    template: str = Field(min_length=1)
+
+
+class Promotion(BaseModel):
+    version: int
+
+
+class Case(BaseModel):
+    expected: str = Field(min_length=1)  # must appear in the reply
+    input: str = ""
+    variables: dict[str, str] = {}
+
+
+class NewDataset(BaseModel):
+    cases: list[Case] = Field(min_length=1, max_length=50)
+
+
+class NewRun(BaseModel):
+    prompt: str
+    dataset: str
+    versions: list[int] = Field(min_length=1, max_length=5)
+    models: list[str] = Field(min_length=1, max_length=5)
+
+
+def as_dict(row) -> dict:
+    return {c.name: getattr(row, c.name) for c in row.__table__.columns}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -97,7 +128,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/traces", dependencies=[Depends(admin)])
     async def traces(limit: int = Query(50, gt=0, le=500)):
         rows, names = await recent(limit)
-        return [{**{c.name: getattr(t, c.name) for c in Trace.__table__.columns},
-                 "team": names.get(t.team_id, "?")} for t in rows]
+        return [{**as_dict(t), "team": names.get(t.team_id, "?")}
+                for t in rows]
+
+    registry = [Depends(admin)]
+
+    @app.post("/api/prompts/{name}/versions", dependencies=registry)
+    async def add_version(name: str, body: NewVersion):
+        async with app.state.sessions() as session:
+            latest = await session.scalar(select(func.max(
+                PromptVersion.version)).where(PromptVersion.name == name))
+            version = (latest or 0) + 1
+            session.add(PromptVersion(name=name, version=version,
+                                      template=body.template))
+            if not latest:  # the first version goes live immediately
+                session.add(Prompt(name=name, live=version))
+            await session.commit()
+        return {"name": name, "version": version}
+
+    @app.get("/api/prompts", dependencies=registry)
+    async def prompts():
+        async with app.state.sessions() as session:
+            live = {p.name: p.live for p in
+                    await session.scalars(select(Prompt))}
+            versions = await session.scalars(select(PromptVersion).order_by(
+                PromptVersion.name, PromptVersion.version))
+            return [{**as_dict(v), "live": live.get(v.name) == v.version}
+                    for v in versions]
+
+    @app.post("/api/prompts/{name}/promote", dependencies=registry)
+    async def promote(name: str, body: Promotion):
+        async with app.state.sessions() as session:
+            if not await session.get(PromptVersion, (name, body.version)):
+                raise HTTPException(404, "No such prompt version")
+            (await session.get(Prompt, name)).live = body.version
+            await session.commit()
+        return {"name": name, "live": body.version}
+
+    @app.put("/api/datasets/{name}", dependencies=registry)
+    async def put_dataset(name: str, body: NewDataset):
+        async with app.state.sessions() as session:
+            await session.merge(Dataset(name=name, cases=[
+                case.model_dump() for case in body.cases]))
+            await session.commit()
+        return {"name": name, "cases": len(body.cases)}
+
+    @app.post("/api/evals", dependencies=registry, status_code=202)
+    async def start_eval(body: NewRun):
+        async with app.state.sessions() as session:
+            if not await session.get(Dataset, body.dataset):
+                raise HTTPException(404, "No such dataset")
+            for version in body.versions:
+                if not await session.get(PromptVersion, (body.prompt, version)):
+                    raise HTTPException(404, f"No version {version}")
+            run = EvalRun(ts=time.time(), status="queued",
+                          config=body.model_dump())
+            session.add(run)
+            await session.commit()
+            return {"id": run.id, "status": run.status}
+
+    @app.get("/api/evals", dependencies=registry)
+    async def evals(limit: int = Query(20, gt=0, le=100)):
+        async with app.state.sessions() as session:
+            runs = await session.scalars(
+                select(EvalRun).order_by(EvalRun.id.desc()).limit(limit))
+            return [as_dict(run) for run in runs]
 
     return app

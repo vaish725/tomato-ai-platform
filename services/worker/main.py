@@ -1,14 +1,17 @@
-"""Trace consumer: moves traces from the Redis stream into Postgres."""
+"""Background jobs: store traces from the Redis stream and run evals."""
 import asyncio
 import json
 import logging
 
+import httpx
 from redis.asyncio import from_url
 from redis.exceptions import ResponseError
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from services.worker.evals import run_pending
 from shared.config import TRACE_STREAM, load_settings
-from shared.db import Base, Trace
+from shared.db import Base, EvalRun, Trace
 
 GROUP = "writers"
 log = logging.getLogger("worker")
@@ -41,11 +44,32 @@ async def drain(redis, sessions, start: str = ">", block: int | None = None):
     return len(entries)
 
 
+async def eval_loop(sessions, url: str):
+    restarted = True
+    async with httpx.AsyncClient() as client:
+        while True:
+            try:
+                if restarted:  # requeue runs a previous crash left behind
+                    async with sessions() as session:
+                        await session.execute(update(EvalRun).where(
+                            EvalRun.status == "running"
+                        ).values(status="queued"))
+                        await session.commit()
+                    restarted = False
+                if not await run_pending(sessions, client, url):
+                    await asyncio.sleep(2)
+            except Exception:
+                log.exception("eval loop failed, retrying")
+                await asyncio.sleep(5)
+
+
 async def main():
     settings = load_settings()
     redis = from_url(settings.redis_url)
     engine = create_async_engine(settings.database_url)
-    sessions = async_sessionmaker(engine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    # Evals are slow, so they run beside trace writing, not inside it
+    evals = asyncio.create_task(eval_loop(sessions, settings.gateway_url))
     pending = True
     while True:
         try:
