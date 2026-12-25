@@ -1,5 +1,6 @@
 """Control plane tables and API key helpers."""
 import hashlib
+import re
 import secrets
 
 from sqlalchemy import JSON, ForeignKey, select, update
@@ -53,6 +54,59 @@ class Trace(Base):
     fallback: Mapped[bool]
     stream: Mapped[bool]
     prompt: Mapped[str]  # last message, already redacted
+
+
+class Prompt(Base):
+    """Which version of a prompt is live; promoting only changes this row."""
+    __tablename__ = "prompts"
+    name: Mapped[str] = mapped_column(primary_key=True)
+    live: Mapped[int]
+
+
+class PromptVersion(Base):
+    __tablename__ = "prompt_versions"
+    name: Mapped[str] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    template: Mapped[str]  # variables are written as {{name}}
+
+
+class Dataset(Base):
+    __tablename__ = "datasets"
+    name: Mapped[str] = mapped_column(primary_key=True)
+    cases: Mapped[list] = mapped_column(JSON)
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[float]
+    status: Mapped[str]  # queued, running, done or failed
+    config: Mapped[dict] = mapped_column(JSON)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+
+
+async def render_prompt(session: AsyncSession, ref: dict) -> tuple[str, str]:
+    """Return (text, "name@version"); the live version unless one is named."""
+    name = ref.get("name") if isinstance(ref, dict) else None
+    if not isinstance(name, str):
+        raise ValueError("prompt.name is required")
+    version = ref.get("version")
+    if version is None:
+        live = await session.get(Prompt, name)
+        version = live.live if live else None
+    found = (await session.get(PromptVersion, (name, version))
+             if isinstance(version, int) else None)
+    if not found:
+        raise ValueError(f"unknown prompt '{name}'")
+    variables = ref.get("variables") or {}
+
+    def value(match):
+        if match[1] not in variables:
+            raise ValueError(f"missing prompt variable '{match[1]}'")
+        return str(variables[match[1]])
+
+    text = re.sub(r"\{\{\s*(\w+)\s*\}\}", value, found.template)
+    return text, f"{name}@{version}"
 
 
 def hash_key(key: str) -> str:

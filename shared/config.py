@@ -39,6 +39,8 @@ class Settings:
     cache_threshold: float = 0.96
     cache_ttl: int = 3600
     admin_token: str = ""
+    # Where the eval runner sends its model calls
+    gateway_url: str = "http://localhost:8000"
 
 
 def load_settings(env=os.environ) -> Settings:
@@ -59,4 +61,5 @@ def load_settings(env=os.environ) -> Settings:
                     float(env.get("CACHE_THRESHOLD")
                           or Settings.cache_threshold),
                     int(env.get("CACHE_TTL") or Settings.cache_ttl),
-                    env.get("ADMIN_TOKEN", ""))
+                    env.get("ADMIN_TOKEN", ""),
+                    env.get("GATEWAY_URL") or Settings.gateway_url)
