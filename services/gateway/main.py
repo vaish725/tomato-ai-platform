@@ -24,7 +24,8 @@ from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
 from services.gateway.providers import POLICIES, Health, chain_for, route
 from shared.config import TRACE_STREAM, Settings, load_settings
-from shared.db import Base, add_usage, hash_key, team_for_key
+from shared.db import (Base, add_usage, hash_key, render_prompt,
+                       team_for_key)
 
 
 def error(status: int, message: str, kind: str) -> JSONResponse:
@@ -129,8 +130,11 @@ def create_app(settings: Settings | None = None,
         trace["fallback"] = headers.get("x-tomato-fallback") == "true"
         trace["cache"] = headers.get("x-tomato-cache", "skip")
         headers["x-tomato-trace"] = trace["id"]
+        if label := getattr(request.state, "prompt", None):
+            headers["x-tomato-prompt"] = label
         if not isinstance(response, StreamingResponse):
             trace.pop("failed", None)
+            headers["x-tomato-cost-inr"] = f"{trace['cost_inr']:.8f}"
             emit(trace, started)
             return response
 
@@ -163,6 +167,17 @@ def create_app(settings: Settings | None = None,
             body = await request.json()
         except ValueError:
             body = None
+        if isinstance(body, dict) and "prompt" in body:
+            # Registry prompt: prepended as system, or sent alone as user
+            try:
+                async with app.state.sessions() as session:
+                    text, request.state.prompt = await render_prompt(
+                        session, body.pop("prompt"))
+            except ValueError as exc:
+                return error(400, str(exc), "invalid_request_error")
+            messages = body.get("messages") or []
+            role = "system" if messages else "user"
+            body["messages"] = [{"role": role, "content": text}, *messages]
         if not isinstance(body, dict) or not body.get("messages"):
             return error(400, "messages is required", "invalid_request_error")
         # Redact first: everything below only ever sees masked text
