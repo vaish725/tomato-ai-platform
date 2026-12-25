@@ -3,119 +3,409 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato AI Platform</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { max-width: 1100px; margin: 0 auto; padding: 1rem; }
-  #login { margin-bottom: .75rem; }
-  #tiles { display: flex; flex-wrap: wrap; gap: .75rem; }
-  .tile { border: 1px solid #8884; border-radius: 8px; padding: .75rem 1rem; }
-  .tile b { display: block; font-size: 1.5rem; }
+  :root { --tomato: #d9402b; --basil: #2f855a; --turmeric: #b7791f; --chili: #c53030;
+    --cream: #faf7f2; --side: #f3eee6; --line: #e8e0d5; --ink: #221d19; --soft: #6f665d; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  .brand { font-size: 1.05rem; font-weight: 700; padding: .25rem .6rem .75rem; }
+  .brand::before { content: ""; display: inline-block; width: .7rem; height: .7rem; margin-right: .5rem;
+    border-radius: 3px; background: var(--tomato); }
+  #login { max-width: 320px; margin: 18vh auto; display: grid; gap: .75rem; }
+  #app { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
+  nav { background: var(--side); border-right: 1px solid var(--line); padding: 1rem .75rem; }
+  nav a { display: block; padding: .45rem .7rem; border-radius: 8px; color: var(--soft); text-decoration: none; }
+  nav a.on { background: var(--tomato); color: #fff; font-weight: 600; }
+  main { padding: 1.5rem 2rem; min-width: 0; }
+  .head { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-bottom: 1rem; }
+  .head h1 { flex: 1; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem;
+    margin-bottom: 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; }
+  .grid .card { margin: 0; }
+  .kpis { margin-bottom: 1rem; }
+  .kpis b { display: block; font-size: 1.6rem; }
+  small, .muted { color: var(--soft); }
+  .split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 1rem;
+    align-items: start; }
   .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: .85rem; }
-  th, td { border-bottom: 1px solid #8884; padding: .3rem .6rem; text-align: left; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--line); }
+  th { color: var(--soft); font-weight: 500; }
+  tr.click, .click { cursor: pointer; }
+  tr.click:hover, .click:hover { background: #fdf1ee; }
+  .chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; }
+  .chart i { flex: 1; min-height: 2px; background: var(--tomato); border-radius: 3px 3px 0 0; }
+  .meter { height: 6px; min-width: 80px; background: var(--line); border-radius: 4px; margin: .35rem 0; }
+  .meter i { display: block; height: 6px; border-radius: 4px; }
+  .badge { display: inline-block; white-space: nowrap; font-size: .75rem; border-radius: 6px; padding: 0 .45rem; }
+  .ok { background: #2f855a1f; color: #236b46; }
+  .warn { background: #b7791f26; color: #8a5a10; }
+  .bad { background: #c530301f; color: #a61b1b; }
+  input, select, textarea { font: inherit; width: 100%; padding: .45rem .6rem; border: 1px solid var(--line);
+    border-radius: 8px; background: #fff; color: inherit; }
+  input[type=checkbox] { width: auto; }
+  label { display: block; font-size: .8rem; color: var(--soft); margin-bottom: .6rem; }
+  button { font: inherit; border: 1px solid var(--tomato); background: var(--tomato); color: #fff;
+    border-radius: 8px; padding: .4rem .9rem; cursor: pointer; }
+  button.plain { background: #fff; color: var(--ink); border-color: var(--line); }
+  button:disabled { opacity: .6; }
+  .head select, .head input { width: auto; }
+  .tools { display: flex; flex-wrap: wrap; gap: .75rem; padding-bottom: .9rem; margin-bottom: .5rem;
+    border-bottom: 1px solid var(--line); }
+  .tools label { flex: 1; min-width: 120px; margin: 0; }
+  select { appearance: none; padding-right: 2rem; cursor: pointer; background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236f665d' stroke-width='1.5'/%3E%3C/svg%3E")
+    no-repeat right .7rem center; }
+  .tools select, .tools input { display: block; height: 2.4rem; margin-top: .2rem; }
+  .tools input[type=checkbox] { width: 2.4rem; height: 1.3rem; margin: .75rem 0 .35rem; appearance: none;
+    border-radius: 1rem; background: var(--line); cursor: pointer; position: relative; }
+  .tools input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 1rem;
+    height: 1rem; border-radius: 50%; background: #fff; transition: left .15s; }
+  .tools input[type=checkbox]:checked { background: var(--tomato); }
+  .tools input[type=checkbox]:checked::after { left: 1.25rem; }
+  .log { max-height: 55vh; overflow-y: auto; }
+  .send { display: flex; gap: .5rem; margin-top: .75rem; }
+  .msg { padding: .55rem .9rem; border-radius: 12px; background: var(--side); margin: .5rem 0;
+    white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.me { background: var(--ink); color: #fff; margin-left: 3rem; }
+  .step { border-left: 3px solid var(--tomato); padding-left: .6rem; font-size: .8rem; color: var(--soft);
+    margin: .3rem 0; overflow-wrap: anywhere; }
+  .key { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  #note { position: fixed; right: 1rem; bottom: 1rem; max-width: 360px; background: var(--ink); color: #fff;
+    border-radius: 8px; padding: .6rem 1rem; }
+  @media (max-width: 800px) {
+    #app, .split { grid-template-columns: 1fr; }
+    nav { display: flex; flex-wrap: wrap; }
+    main { padding: 1rem; }
+  }
 </style>
-<h1>Tomato AI Platform</h1>
-<form id="login">
+
+<form id="login" class="card">
+  <div class="brand">Tomato AI</div>
   <input id="token" type="password" placeholder="Admin token" required>
-  <select id="hours">
-    <option value="1">Last hour</option>
-    <option value="24" selected>Last 24 hours</option>
-    <option value="168">Last 7 days</option>
-  </select>
-  <button>Load</button>
-  <span id="status"></span>
+  <button>Sign in</button>
 </form>
-<div id="tiles"></div>
-<h2>Spend by team</h2>
-<div class="scroll"><table id="teams"></table></div>
-<h2>Eval runs</h2>
-<div class="scroll"><table id="evals"></table></div>
-<h2>Refund agent</h2>
-<form id="agent">
-  <select id="customer"><option>asha</option><option>ravi</option></select>
-  <input id="message" size="50" value="Refund order ORD-1001, it arrived cold" required>
-  <button>Ask</button>
-</form>
-<pre id="reply" style="white-space: pre-wrap"></pre>
-<div class="scroll"><table id="orders"></table></div>
-<h2>Recent traces</h2>
-<div class="scroll"><table id="traces"></table></div>
+<div id="app" hidden>
+  <nav id="nav"><div class="brand">Tomato AI</div></nav>
+  <main id="view"></main>
+</div>
+<div id="note" hidden></div>
+
 <script>
   const $ = id => document.getElementById(id);
-  const money = v => "Rs " + v.toFixed(4);
+  // Text goes in through append and textContent only: names and prompts are untrusted
+  function h(tag, props, ...kids) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids.flat().filter(kid => kid !== null && kid !== undefined));
+    return node;
+  }
+  const money = v => "Rs " + v.toFixed(v < 1 ? 4 : 2);
   const percent = v => (v * 100).toFixed(1) + "%";
-  // textContent only: prompts and team names are untrusted
-  const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text});
+  const badge = (text, kind) => h("span", {className: "badge " + kind}, text);
+  const card = (...kids) => h("div", {className: "card"}, ...kids);
+  const head = (title, ...tools) => h("div", {className: "head"}, h("h1", {}, title), ...tools);
+  const button = (text, onclick, className = "") => h("button", {type: "button", onclick, className}, text);
+  const field = (text, input) => h("label", {}, text, input);
+  const options = (values, selected) => h("select", {}, values.map(value =>
+    new Option(value || "none", value, false, value === selected)));
 
-  function table(id, columns, rows) {
-    const head = el("tr", "");
-    columns.forEach(([title]) => head.append(el("th", title)));
-    $(id).replaceChildren(head, ...rows.map(row => {
-      const line = el("tr", "");
-      columns.forEach(([, value]) => line.append(el("td", value(row))));
-      return line;
-    }));
+  function note(text) {
+    $("note").textContent = text;
+    $("note").hidden = false;
+    clearTimeout(note.timer);
+    note.timer = setTimeout(() => $("note").hidden = true, 4000);
   }
 
-  async function get(path) {
-    const response = await fetch(path, {headers: {Authorization: "Bearer " + $("token").value}});
-    if (!response.ok) throw new Error(response.status);
-    return response.json();
+  async function api(method, path, body) {
+    const response = await fetch(path, {method, body: body && JSON.stringify(body), headers: {
+      Authorization: "Bearer " + sessionStorage.token, "Content-Type": "application/json"}});
+    const data = response.status === 204 ? null : await response.json();
+    if (response.ok) return data;
+    throw new Error(typeof data.detail === "string" ? data.detail : "Request failed: " + response.status);
+  }
+  const get = path => api("GET", path);
+
+  function table(columns, rows, onclick) {
+    return h("div", {className: "scroll"}, h("table", {},
+      h("tr", {}, columns.map(([title]) => h("th", {}, title))),
+      rows.map(row => h("tr", onclick ? {className: "click", onclick: () => onclick(row)} : {},
+        columns.map(([, value]) => h("td", {}, value(row)))))));
   }
 
-  async function load() {
+  // Budget bar: basil, then turmeric above 70%, chili above 90%
+  function meter(used, limit) {
+    if (limit === null) return h("small", {}, "no limit");
+    const share = limit ? Math.min(used / limit, 1) : 1;
+    const color = share > .9 ? "--chili" : share > .7 ? "--turmeric" : "--basil";
+    const bar = h("i", {});
+    bar.style.cssText = `width:${share * 100}%;background:var(${color})`;
+    return h("div", {className: "meter", title: percent(share) + " used"}, bar);
+  }
+
+  // Status always carries a word, never color alone
+  function status(code) {
+    if (code < 400) return badge("OK " + code, "ok");
+    if (code === 429) return badge("Limited 429", "warn");
+    return badge((code < 500 ? "Rejected " : "Error ") + code, "bad");
+  }
+
+  let hours = "24";
+  async function overview() {
+    const [m, teams] = await Promise.all([get("/api/metrics?hours=" + hours), get("/api/teams")]);
+    const range = options(["1", "24", "168"], hours);
+    [...range.options].forEach((o, i) => o.text = ["Last hour", "Last 24 hours", "Last 7 days"][i]);
+    range.onchange = () => { hours = range.value; show(); };
+    const kpis = [["Requests", m.requests, m.rejected + " rejected"],
+      ["p95 latency", Math.round(m.p95_ms) + " ms", "p50 " + Math.round(m.p50_ms) + " ms"],
+      ["Spend", money(m.cost_inr), "across " + m.teams.length + " teams"],
+      ["Error rate", percent(m.error_rate), m.fallbacks + " fallbacks"],
+      ["Cache hit rate", percent(m.cache_hit_rate), "of cacheable requests"]];
+    const peak = Math.max(1, ...m.series);
+    const byId = Object.fromEntries(teams.map(t => [t.id, t]));
+    return [head("Overview", range, button("Refresh", show, "plain")),
+      h("div", {className: "grid kpis"}, kpis.map(([name, value, extra]) =>
+        card(h("small", {}, name), h("b", {}, value), h("small", {}, extra)))),
+      card(h("h2", {}, "Requests over time"), h("div", {className: "chart"}, m.series.map(count => {
+        const bar = h("i", {title: count + " requests"});
+        bar.style.height = count / peak * 100 + "%";
+        return bar;
+      }))),
+      card(h("h2", {}, "Spend by team"), table([["Team", r => r.team + " #" + r.team_id],
+        ["Requests", r => r.requests], ["Tokens", r => r.tokens], ["Spend", r => money(r.cost_inr)],
+        ["Budget used", r => byId[r.team_id] ? meter(byId[r.team_id].spent_inr, byId[r.team_id].budget_inr) : "-"]],
+        m.teams))];
+  }
+
+  async function traces() {
+    const rows = await get("/api/traces?limit=100");
+    const detail = h("div", {className: "card"}, h("small", {}, "Select a request to see its details."));
+    const pick = t => detail.replaceChildren(h("h2", {}, "Trace " + t.id.slice(0, 8)), table(
+      [["Field", r => r[0]], ["Value", r => r[1]]],
+      [["Team", t.team + " #" + t.team_id], ["Route", t.route], ["Provider", t.provider || "-"],
+        ["Model", t.model || "-"], ["Status", status(t.status)], ["Tokens in / out",
+        t.prompt_tokens + " / " + t.completion_tokens], ["Cost", money(t.cost_inr)],
+        ["Latency", Math.round(t.latency_ms) + " ms"], ["Cache", t.cache],
+        ["Fallback", t.fallback ? "yes" : "no"], ["Streamed", t.stream ? "yes" : "no"]]),
+      h("p", {className: "msg"}, t.prompt || "(no text)"));
+    return [head("Traces", button("Refresh", show, "plain")), h("div", {className: "split"},
+      card(table([["Time", t => new Date(t.ts * 1000).toLocaleTimeString()], ["Team", t => t.team],
+        ["Provider", t => t.provider || "-"], ["ms", t => Math.round(t.latency_ms)],
+        ["Status", t => [status(t.status), " ", t.fallback ? badge("Fallback", "warn") : ""]]], rows, pick)),
+      detail)];
+  }
+
+  let selected = null, search = "", newKey = "";  // team page state
+  async function teams() {
+    const all = await get("/api/teams");
+    all.sort((a, b) => b.spent_inr - a.spent_inr || b.id - a.id);
+    const cards = h("div", {className: "grid"});
+    const fill = () => cards.replaceChildren(...all
+      .filter(t => t.name.toLowerCase().includes(search.toLowerCase()))
+      .map(t => h("div", {className: "card click", onclick: () => open(t.id)},
+        h("h2", {}, t.name), h("small", {}, `#${t.id}, ${t.policy} policy`),
+        h("p", {}, money(t.spent_inr) + (t.budget_inr === null ? "" : " of " + money(t.budget_inr))),
+        meter(t.spent_inr, t.budget_inr),
+        h("small", {}, `${t.tokens_used} tokens, ${t.keys.length} keys`))));
+    const open = id => { selected = id; newKey = ""; show(); };
+    const filter = h("input", {placeholder: "Search teams", value: search});
+    filter.oninput = () => { search = filter.value; fill(); };
+    fill();
+    const team = all.find(t => t.id === selected);
+    const panel = team || selected === "new" ? editor(team) : null;
+    return [head("Teams", filter, button("New team", () => open("new"))),
+      panel ? h("div", {className: "split"}, cards, panel) : cards];
+  }
+
+  // Run a change, then redraw
+  async function change(action) {
     try {
-      const [m, traces, runs, orders] = await Promise.all(
-        [get("/api/metrics?hours=" + $("hours").value), get("/api/traces"), get("/api/evals"),
-         get("/api/agent/orders")]);
-      table("orders", [["Order", o => o.id], ["Customer", o => o.customer], ["Item", o => o.item],
-        ["Amount", o => "Rs " + o.amount_inr], ["Status", o => o.status],
-        ["Delivered days ago", o => o.delivered_days_ago ?? "-"]], orders);
-      $("tiles").replaceChildren(...[
-        ["Requests", m.requests], ["p50 latency", Math.round(m.p50_ms) + " ms"],
-        ["p95 latency", Math.round(m.p95_ms) + " ms"], ["Error rate", percent(m.error_rate)],
-        ["Spend", money(m.cost_inr)], ["Cache hit rate", percent(m.cache_hit_rate)],
-        ["Fallbacks", m.fallbacks], ["Rejected (4xx)", m.rejected],
-      ].map(([name, value]) => {
-        const tile = el("div", name);
-        tile.className = "tile";
-        tile.append(el("b", value));
-        return tile;
-      }));
-      table("teams", [["Team", r => r.team + " #" + r.team_id], ["Requests", r => r.requests],
-        ["Tokens", r => r.tokens], ["Spend", r => money(r.cost_inr)]], m.teams);
-      table("evals", [["Run", r => r.id], ["Status", r => r.status], ["Prompt", r => r.prompt],
-        ["Version", r => r.version ?? "-"], ["Model", r => r.model ?? "-"],
-        ["Accuracy", r => r.cases ? percent(r.accuracy) : "-"], ["Errors", r => r.errors ?? "-"],
-        ["p50 ms", r => r.cases ? Math.round(r.p50_ms) : "-"],
-        ["Cost", r => r.cases ? money(r.cost_inr) : "-"]],
-        runs.flatMap(run => (run.results.length ? run.results : [{}]).map(
-          result => ({...result, id: run.id, status: run.status, prompt: run.config.prompt}))));
-      table("traces", [["Time", t => new Date(t.ts * 1000).toLocaleTimeString()],
-        ["Team", t => t.team + " #" + t.team_id], ["Route", t => t.route],
-        ["Provider", t => t.provider || "-"], ["Status", t => t.status],
-        ["Tokens", t => t.prompt_tokens + t.completion_tokens], ["Cost", t => money(t.cost_inr)],
-        ["ms", t => Math.round(t.latency_ms)], ["Cache", t => t.cache],
-        ["Fallback", t => t.fallback ? "yes" : "no"], ["Prompt (redacted)", t => t.prompt.slice(0, 80)]], traces);
-      $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+      await action();
+      note("Saved");
     } catch (error) {
-      $("status").textContent = "Failed: " + error.message;
+      note(error.message);
+    }
+    show();
+  }
+
+  function editor(team) {
+    const value = key => team && team[key] !== null ? team[key] : "";
+    const name = h("input", {value: value("name"), required: true, maxLength: 60});
+    const policy = options(["fastest", "cheapest", "quality"], team?.policy);
+    const limits = Object.fromEntries(["rpm", "budget_inr", "token_budget"].map(key =>
+      [key, h("input", {type: "number", min: key === "rpm" ? 1 : 0, step: "any",
+        value: value(key), placeholder: "no limit"})]));
+    const topics = h("input", {value: team ? team.blocked_topics.join(", ") : "",
+      placeholder: "comma separated"});
+    const save = event => {
+      event.preventDefault();
+      const body = {name: name.value, policy: policy.value,
+        blocked_topics: topics.value.split(",").map(t => t.trim()).filter(Boolean)};
+      for (const [key, input] of Object.entries(limits)) {
+        body[key] = input.value === "" ? null : Number(input.value);
+      }
+      change(async () => {
+        if (team) return api("PUT", "/api/teams/" + team.id, body);
+        newKey = (await api("POST", "/api/teams", body)).api_key;
+        selected = Math.max(...(await get("/api/teams")).map(t => t.id));
+      });
+    };
+    const keys = team ? [h("h2", {}, "API keys"), table([["Key", id => "Key " + id],
+      ["", id => button("Revoke", () => confirm("Revoke key " + id + "?") &&
+        change(() => api("DELETE", "/api/keys/" + id)), "plain")]], team.keys),
+      h("p", {}, button("New key", () => change(async () =>
+        newKey = (await api("POST", `/api/teams/${team.id}/keys`)).api_key), "plain"))] : [];
+    return card(h("h2", {}, team ? team.name : "New team"),
+      newKey ? h("p", {className: "msg key"}, "Copy now, shown once: " + newKey) : null,
+      h("form", {onsubmit: save}, field("Name", name), field("Routing policy", policy),
+        field("Requests per minute", limits.rpm), field("Budget (Rs)", limits.budget_inr),
+        field("Token budget", limits.token_budget), field("Blocked topics", topics),
+        h("button", {}, "Save"), " ",
+        button("Close", () => { selected = null; show(); }, "plain")),
+      h("br", {}), keys);
+  }
+
+  async function prompts() {
+    const versions = await get("/api/prompts");
+    const name = h("input", {placeholder: "faq", required: true, maxLength: 60});
+    const template = h("textarea", {rows: 4, placeholder: "Answer briefly about {{topic}}", required: true});
+    const add = event => {
+      event.preventDefault();
+      change(() => api("POST", `/api/prompts/${encodeURIComponent(name.value)}/versions`,
+        {template: template.value}));
+    };
+    const list = [...new Set(versions.map(v => v.name))].map(prompt => card(h("h2", {}, prompt),
+      table([["Version", v => "v" + v.version], ["Template", v => v.template],
+        ["State", v => v.live ? badge("Live", "ok") : button("Promote", () => change(() =>
+          api("POST", `/api/prompts/${encodeURIComponent(prompt)}/promote`, {version: v.version})),
+          "plain")]], versions.filter(v => v.name === prompt))));
+    return [head("Prompts"), h("div", {className: "split"},
+      h("div", {}, list.length ? list : card("No prompts yet.")),
+      card(h("h2", {}, "New version"), h("form", {onsubmit: add}, field("Prompt name", name),
+        field("Template", template), h("button", {}, "Add version"))))];
+  }
+
+  async function evals() {
+    const runs = await get("/api/evals");
+    const rows = runs.flatMap(run => (run.results.length ? run.results : [{}]).map(
+      result => ({...result, id: run.id, status: run.status, prompt: run.config.prompt})));
+    const state = {done: "ok", failed: "bad"};
+    return [head("Evals", button("Refresh", show, "plain")), card(rows.length ? table([
+      ["Run", r => r.id], ["Status", r => badge(r.status, state[r.status] || "warn")],
+      ["Prompt", r => r.prompt], ["Version", r => r.version ?? "-"], ["Model", r => r.model ?? "-"],
+      ["Accuracy", r => r.cases ? percent(r.accuracy) : "-"], ["Errors", r => r.errors ?? "-"],
+      ["p50 ms", r => r.cases ? Math.round(r.p50_ms) : "-"],
+      ["Cost", r => r.cases ? money(r.cost_inr) : "-"]], rows) : "No eval runs yet.")];
+  }
+
+  let playground_view = null;  // built once so the conversation survives navigation
+  async function playground() {
+    const orders = await get("/api/agent/orders");
+    if (playground_view) return playground_view;
+    const mode = options(["Chat", "Refund agent"]);
+    const model = options(["auto", "gemini-flash-lite-latest", "openai/gpt-oss-20b"]);
+    const chaos = options(["", "groq", "gemini"]);
+    const cache = h("input", {type: "checkbox", checked: true});
+    const customer = options([...new Set(orders.map(o => o.customer))]);
+    const log = h("div", {className: "log"});
+    const inspector = card(h("small", {}, "Send a message to see what the gateway did."));
+    const message = h("input", {required: true, maxLength: 2000,
+      value: "My number is 98765 43210. When will my refund arrive?"});
+    const send = h("button", {}, "Send");
+    const chatOnly = [field("Model", model), field("Cache", cache)];
+    const agentOnly = [field("Customer", customer)];
+    const orderCard = card(h("h2", {}, "Mock orders"), table([["Order", o => o.id],
+      ["Customer", o => o.customer], ["Item", o => o.item], ["Amount", o => money(o.amount_inr)],
+      ["Status", o => o.status], ["Delivered days ago", o => o.delivered_days_ago ?? "-"]], orders));
+    mode.onchange = () => {
+      const agent = mode.value === "Refund agent";
+      chatOnly.forEach(node => node.hidden = agent);
+      agentOnly.forEach(node => node.hidden = !agent);
+      orderCard.hidden = !agent;
+      message.value = agent ? "Refund order ORD-1001, it arrived cold" : "";
+      log.replaceChildren();
+      inspector.replaceChildren(h("small", {}, "Send a message to see what the gateway did."));
+    };
+    const inspect = rows => inspector.replaceChildren(h("h2", {}, "What the gateway did"),
+      table([["Step", r => r[0]], ["Result", r => r[1]]], rows));
+    const submit = async event => {
+      event.preventDefault();
+      if (send.disabled) return;
+      const text = message.value;
+      // Clear at once; the text moves into the conversation while we wait
+      message.value = "";
+      const waiting = h("div", {className: "msg muted"}, "Thinking...");
+      const add = node => { log.append(node); log.scrollTop = log.scrollHeight; };
+      add(h("div", {className: "msg me"}, text));
+      add(waiting);
+      send.disabled = mode.disabled = true;
+      try {
+        if (mode.value === "Chat") {
+          const r = await api("POST", "/api/playground",
+            {message: text, model: model.value, chaos: chaos.value, cache: cache.checked});
+          add(h("div", {className: "msg"}, r.reply || r.error));
+          inspect([["Status", status(r.status)], ["Sent to provider as", r.sent],
+            ["Policy", r.policy], ["Provider", r.provider || "-"],
+            ["Fallback", r.fallback ? badge("Fallback", "warn") : "no"], ["Cache", r.cache],
+            ["Tokens", r.tokens], ["Cost", money(r.cost_inr)], ["Latency", r.ms + " ms"],
+            ["Trace", r.trace ? r.trace.slice(0, 8) : "-"]]);
+        } else {
+          const r = await api("POST", "/api/agent/refund",
+            {message: text, customer: customer.value, chaos: chaos.value});
+          r.steps.forEach(s => add(h("div", {className: "step"},
+            `${s.tool} ${JSON.stringify(s.args)} -> ${JSON.stringify(s.result)}`)));
+          add(h("div", {className: "msg"}, r.reply));
+          inspect(r.calls.map((c, i) => ["Model call " + (i + 1), [c.provider + ", " + money(c.cost_inr) + " ",
+            c.fallback ? badge("Fallback", "warn") : "", " trace " + c.trace.slice(0, 8)]]));
+        }
+      } catch (error) {
+        add(h("div", {className: "msg"}, error.message));
+        message.value ||= text;  // give the text back for a retry
+      }
+      waiting.remove();
+      send.disabled = mode.disabled = false;
+    };
+    const tools = h("div", {className: "tools"}, field("Mode", mode), ...chatOnly, ...agentOnly,
+      field("Chaos: fail provider", chaos));
+    agentOnly.forEach(node => node.hidden = true);
+    orderCard.hidden = true;
+    playground_view = [head("Playground"), h("div", {className: "split"},
+      card(tools, log, h("form", {onsubmit: submit, className: "send"}, message, send)),
+      inspector), orderCard];
+    return playground_view;
+  }
+
+  const pages = {Overview: overview, Traces: traces, Teams: teams, Prompts: prompts, Evals: evals,
+    Playground: playground};
+  $("nav").append(...Object.keys(pages).map(name => h("a", {href: "#" + name}, name)));
+
+  let shown = 0;  // ignore a slow page that was left before it loaded
+  async function show() {
+    const name = pages[location.hash.slice(1)] ? location.hash.slice(1) : "Overview";
+    const turn = ++shown;
+    [...$("nav").querySelectorAll("a")].forEach(a => a.className = a.textContent === name ? "on" : "");
+    try {
+      const nodes = await pages[name]();
+      if (turn === shown) $("view").replaceChildren(...nodes);
+      $("login").hidden = true;
+      $("app").hidden = false;
+    } catch (error) {
+      if (error.message === "Invalid admin token") {
+        sessionStorage.removeItem("token");
+        $("login").hidden = false;
+        $("app").hidden = true;
+      }
+      note(error.message);
     }
   }
 
-  async function ask(event) {
+  $("login").addEventListener("submit", event => {
     event.preventDefault();
-    $("reply").textContent = "Thinking...";
-    const response = await fetch("/api/agent/refund", {
-      method: "POST",
-      headers: {Authorization: "Bearer " + $("token").value, "Content-Type": "application/json"},
-      body: JSON.stringify({customer: $("customer").value, message: $("message").value}),
-    });
-    const data = await response.json();
-    $("reply").textContent = response.ok ? [
-      ...data.steps.map(s => s.tool + " " + JSON.stringify(s.args) + " -> " + JSON.stringify(s.result)),
-      data.reply].join("\n") : "Failed: " + data.detail;
-  }
-
-  $("agent").addEventListener("submit", ask);
-  $("login").addEventListener("submit", event => { event.preventDefault(); load(); });
+    sessionStorage.token = $("token").value;
+    show();
+  });
+  addEventListener("hashchange", show);
+  if (sessionStorage.token) show();
 </script>
