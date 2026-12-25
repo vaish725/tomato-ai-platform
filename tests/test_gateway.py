@@ -476,6 +476,44 @@ def test_refund_agent(client):
         client.portal.call(work)
 
 
+def test_admin_teams_and_keys(client):
+    with TestClient(control_app(client.settings)) as control:
+        assert control.get("/api/teams").status_code == 401
+
+        def save(method, path, **body):
+            return control.request(method, path, headers=ADMIN, json=body)
+        bad = save("POST", "/api/teams", name="ops", blocked_topics=[" "])
+        assert bad.status_code == 422
+        key = save("POST", "/api/teams", name="ops").json()["api_key"]
+        assert chat(client, key).status_code == 200
+        team = control.get("/api/teams", headers=ADMIN).json()[-1]
+        url = f"/api/teams/{team['id']}"
+        # Settings changes and revocation apply to the very next request
+        save("PUT", url, name="ops", budget_inr=0)
+        assert chat(client, key).status_code == 429
+        save("PUT", url, name="ops")
+        second = save("POST", url + "/keys").json()["api_key"]
+        save("DELETE", f"/api/keys/{team['keys'][0]}")
+        assert chat(client, key).status_code == 401
+        assert chat(client, second).status_code == 200
+        assert save("PUT", "/api/teams/999", name="x").status_code == 404
+
+
+def test_playground(client):
+    with TestClient(control_app(client.settings)) as control:
+        assert control.post("/api/playground",
+                            json={"message": "x"}).status_code == 401
+        # Point the control service at the in-process gateway
+        control.app.state.http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=client.app))
+        REPLIES.append("Soon.")
+        out = control.post("/api/playground", headers=ADMIN, json={
+            "message": "call 98765 43210", "cache": False}).json()
+    assert out["status"] == 200 and out["reply"] == "Soon."
+    assert "98765" not in out["sent"] and out["provider"]
+    assert out["policy"] == "fastest" and out["tokens"] == 150
+
+
 def test_made_up_contacts_are_blocked():
     for bad in ["Call 1\u2011800\u2011555\u20111234", "mail a@b.com", "see www.x.in",
                 "+91 98765 43210"]:
