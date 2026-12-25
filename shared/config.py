@@ -45,8 +45,10 @@ class Settings:
 
 def load_settings(env=os.environ) -> Settings:
     # Only providers that have a key are enabled
+    # The base URL override points a provider at a proxy or a load test fake
     providers = {
-        name: Provider(name, url, env[f"{name.upper()}_API_KEY"],
+        name: Provider(name, env.get(f"{name.upper()}_BASE_URL") or url,
+                       env[f"{name.upper()}_API_KEY"],
                        env.get(f"{name.upper()}_MODEL") or model, *ranks)
         for name, (url, model, *ranks) in PROVIDER_DEFAULTS.items()
         if env.get(f"{name.upper()}_API_KEY")
