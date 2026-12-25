@@ -2,6 +2,9 @@
 import os
 from dataclasses import dataclass, field
 
+# Redis stream between the gateway and the trace worker
+TRACE_STREAM = "traces"
+
 # name -> (OpenAI-compatible base URL, default model,
 #          USD per 1M input and output tokens, quality rank (1 = best),
 #          typical seconds)
@@ -35,6 +38,7 @@ class Settings:
     # Cosine similarity needed for a semantic hit, and entry lifetime
     cache_threshold: float = 0.96
     cache_ttl: int = 3600
+    admin_token: str = ""
 
 
 def load_settings(env=os.environ) -> Settings:
@@ -54,4 +58,5 @@ def load_settings(env=os.environ) -> Settings:
                     float(env.get("USD_INR") or Settings.usd_inr),
                     float(env.get("CACHE_THRESHOLD")
                           or Settings.cache_threshold),
-                    int(env.get("CACHE_TTL") or Settings.cache_ttl))
+                    int(env.get("CACHE_TTL") or Settings.cache_ttl),
+                    env.get("ADMIN_TOKEN", ""))

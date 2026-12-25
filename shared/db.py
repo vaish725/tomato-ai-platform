@@ -35,6 +35,26 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(unique=True, index=True)
 
 
+class Trace(Base):
+    """One gateway request; written by the worker, never on the hot path."""
+    __tablename__ = "traces"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    ts: Mapped[float] = mapped_column(index=True)
+    team_id: Mapped[int] = mapped_column(index=True)
+    route: Mapped[str]
+    provider: Mapped[str | None]
+    model: Mapped[str | None]
+    status: Mapped[int]
+    prompt_tokens: Mapped[int]
+    completion_tokens: Mapped[int]
+    cost_inr: Mapped[float]
+    latency_ms: Mapped[float]
+    cache: Mapped[str]
+    fallback: Mapped[bool]
+    stream: Mapped[bool]
+    prompt: Mapped[str]  # last message, already redacted
+
+
 def hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
