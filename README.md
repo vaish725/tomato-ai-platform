@@ -43,6 +43,19 @@ Use the Playground page, or `POST /api/agent/refund` on the control service:
 Every model call goes through the gateway as team `refund-agent`, so it shows up in traces.
 The refund policy is enforced by the tools: own orders only, delivered within 7 days or cancelled, one refund per order, above Rs 2000 goes to human review.
 
+## Load test
+`python tests/loadtest.py` runs 50 concurrent streams (1000 requests) through the gateway with Postgres and Redis, against a fake provider. Set `DATABASE_URL` and `REDIS_URL` first.
+Overhead is client time minus provider time, on a 10 core laptop with Docker, one gateway worker as deployed:
+
+| Traffic | Cache | First token p50 / p95 / p99 (ms) |
+|---|---|---|
+| Staggered starts (default) | off | 7 / 32 / 77 |
+| Staggered starts (default) | on | 11 / 37 / 159 |
+| All 50 at the same instant (`JITTER=0`) | off | 8 / 110 / 324 |
+| All 50 at the same instant, 4 workers | off | 6 / 19 / 334 |
+
+The target of p95 under 50 ms holds for staggered traffic. A simultaneous burst queues on one event loop; more workers (`WORKERS=4`) fix the p95, at the price of a circuit breaker per worker.
+
 ## Status
 | Feature | State |
 |---|---|
@@ -55,3 +68,4 @@ The refund policy is enforced by the tools: own orders only, delivered within 7 
 | Prompt registry with promotion, eval datasets and comparison runs | Done |
 | Refund agent with tools on a mock orders database | Done |
 | Admin UI for teams, keys, budgets and policies | Done |
+| Load test with 50 concurrent streams | Done |
