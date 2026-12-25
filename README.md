@@ -17,6 +17,8 @@ python -m pytest
 ## Test logins
 With `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/team` returns a new API key.
 
+Dashboard: `http://localhost:8001`, token from `ADMIN_TOKEN` (local default `local-admin`).
+
 ## Status
 | Feature | State |
 |---|---|
@@ -25,4 +27,5 @@ With `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/team` returns a new API key.
 | Token and INR budgets, per-key rate limits, usage accounting | Done |
 | PII redaction, blocked topics, JSON schema repair | Done |
 | Per-team semantic cache with TTL and hit rate (`GET /v1/cache/stats`) | Done |
-| Prompts, traces, agent | Pending |
+| Request traces (queue and worker), dashboard with p50/p95, errors, spend by team | Done |
+| Prompts, agent | Pending |
