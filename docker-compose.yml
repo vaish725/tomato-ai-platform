@@ -23,3 +23,27 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+  worker:
+    build: .
+    command: python -m services.worker.main
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  control:
+    build: .
+    command: uvicorn services.control.main:create_app --factory --host 0.0.0.0 --port 8001
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
+    ports: ["8001:8001"]
+    depends_on:
+      postgres:
+        condition: service_healthy

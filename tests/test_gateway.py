@@ -1,4 +1,5 @@
 """Gateway tests against a scripted provider; no real model calls."""
+import asyncio
 import json
 import time
 
@@ -7,10 +8,13 @@ import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
+from services.control.main import create_app as control_app
+from services.control.main import percentile
 from services.gateway import providers
 from services.gateway.guardrails import redact
 from services.gateway.limits import price
 from services.gateway.main import create_app
+from services.worker.main import drain, ensure_group
 from shared.config import load_settings
 
 SSE = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
@@ -73,11 +77,12 @@ def client(tmp_path, monkeypatch):
     settings = load_settings({
         "DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/t.db",
         "ENABLE_EVAL_HOOKS": "true",
-        "GEMINI_API_KEY": "x", "GROQ_API_KEY": "y",
+        "GEMINI_API_KEY": "x", "GROQ_API_KEY": "y", "ADMIN_TOKEN": "root",
     })
     app = create_app(settings, httpx.MockTransport(fake_provider),
                      FakeAsyncRedis())
     with TestClient(app) as c:
+        c.settings = settings
         yield c
 
 
@@ -339,4 +344,49 @@ def test_cache_expires(client, monkeypatch):
     later = time.time() + 3601
     monkeypatch.setattr(time, "time", lambda: later)
     assert ask(client, key, "refund time?")[0] == "miss"
+
+
+def store_traces(client):
+    """Run the worker once over everything the gateway queued."""
+    async def run():
+        state = client.app.state
+        await asyncio.gather(*state.publishing)
+        await ensure_group(state.redis)
+        await drain(state.redis, state.sessions)
+    client.portal.call(run)
+
+
+def test_traces_and_metrics(client):
+    key = new_key(client)
+    REPLIES.append("answer")
+    chat(client, key, messages=[{"role": "user", "content": "I am a@b.com"}])
+    chat(client, key, stream=True)
+    FAILS[GROQ] = FAILS[GEMINI] = 500
+    chat(client, key)
+    store_traces(client)
+    with TestClient(control_app(client.settings)) as control:
+        assert control.get("/api/metrics").status_code == 401
+        admin = {"Authorization": "Bearer root"}
+        metrics = control.get("/api/metrics", headers=admin).json()
+        traces = control.get("/api/traces", headers=admin).json()
+        assert control.get("/").status_code == 200
+    assert metrics["requests"] == 3 and metrics["error_rate"] == 1 / 3
+    assert metrics["teams"][0]["tokens"] == 300
+    assert metrics["cost_inr"] > 0 and metrics["p95_ms"] >= metrics["p50_ms"]
+    assert sorted(t["status"] for t in traces) == [200, 200, 500]
+    assert "I am [EMAIL]" in [t["prompt"] for t in traces]
+    assert {t["stream"] for t in traces} == {True, False}
+
+
+def test_queue_outage_does_not_fail_requests(client, monkeypatch):
+    async def broken(*args, **kwargs):
+        raise ConnectionError
+    monkeypatch.setattr(client.app.state.redis, "xadd", broken)
+    assert chat(client).status_code == 200
+
+
+def test_percentile():
+    values = [float(n) for n in range(1, 101)]
+    assert percentile(values, 50) == 50 and percentile(values, 95) == 95
+    assert percentile([], 95) == 0
 
