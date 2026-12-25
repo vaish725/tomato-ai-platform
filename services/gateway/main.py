@@ -40,13 +40,20 @@ def create_app(settings: Settings | None = None,
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        engine = create_async_engine(settings.database_url)
+        # One connection per concurrent stream; SQLite takes no pool size
+        pool = ({} if "sqlite" in settings.database_url
+                else {"pool_size": 50})
+        engine = create_async_engine(settings.database_url, **pool)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         # One shared client reuses connections and keeps overhead low
         app.state.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(20, connect=5), transport=transport)
+            timeout=httpx.Timeout(20, connect=5), transport=transport,
+            # The default keeps 20 idle connections, so busier traffic would
+            # keep paying a new handshake to the provider
+            limits=httpx.Limits(max_connections=500,
+                                max_keepalive_connections=100))
         app.state.redis = redis or from_url(settings.redis_url)
         app.state.cache = SemanticCache(
             app.state.redis, app.state.client,
