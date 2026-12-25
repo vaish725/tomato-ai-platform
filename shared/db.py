@@ -85,6 +85,44 @@ class EvalRun(Base):
     results: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class Order(Base):
+    """Mock orders database used by the refund agent."""
+    __tablename__ = "orders"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    customer: Mapped[str] = mapped_column(index=True)
+    item: Mapped[str]
+    amount_inr: Mapped[float]
+    status: Mapped[str]  # delivered, in_transit or cancelled
+    delivered_days_ago: Mapped[int | None]
+
+
+class Refund(Base):
+    __tablename__ = "refunds"
+    order_id: Mapped[str] = mapped_column(
+        ForeignKey("orders.id"), primary_key=True)
+    amount_inr: Mapped[float]
+    reason: Mapped[str]
+    status: Mapped[str]  # issued or pending_review
+    ts: Mapped[float]
+
+
+ORDERS = [  # id, customer, item, amount, status, delivered days ago
+    ("ORD-1001", "asha", "Paneer biryani", 320, "delivered", 1),
+    ("ORD-1002", "asha", "Party platter", 3400, "delivered", 2),
+    ("ORD-1003", "asha", "Masala dosa", 140, "in_transit", None),
+    ("ORD-2001", "ravi", "Veg thali", 250, "delivered", 30),
+    ("ORD-2002", "ravi", "Margherita pizza", 450, "cancelled", None),
+]
+
+
+async def seed_orders(session: AsyncSession):
+    fields = ("id", "customer", "item", "amount_inr", "status",
+              "delivered_days_ago")
+    if not await session.scalar(select(Order).limit(1)):
+        session.add_all(Order(**dict(zip(fields, row))) for row in ORDERS)
+        await session.commit()
+
+
 async def render_prompt(session: AsyncSession, ref: dict) -> tuple[str, str]:
     """Return (text, "name@version"); the live version unless one is named."""
     name = ref.get("name") if isinstance(ref, dict) else None
@@ -118,6 +156,10 @@ async def create_team(session: AsyncSession, **fields) -> str:
     team = Team(**fields)
     session.add(team)
     await session.flush()
+    return await issue_key(session, team)
+
+
+async def issue_key(session: AsyncSession, team: Team) -> str:
     key = "tm-" + secrets.token_urlsafe(32)
     session.add(ApiKey(team_id=team.id, key_hash=hash_key(key)))
     await session.commit()
