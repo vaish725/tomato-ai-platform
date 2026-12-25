@@ -30,6 +30,14 @@ GET  /api/evals
 ```
 Use a prompt through the gateway with `"prompt": {"name": "...", "variables": {}}` in the request.
 
+## Refund agent
+Use the dashboard form, or `POST /api/agent/refund` on the control service:
+```
+{"customer": "asha", "message": "Refund order ORD-1001, it arrived cold"}
+```
+Every model call goes through the gateway as team `refund-agent`, so it shows up in traces.
+The refund policy is enforced by the tools: own orders only, delivered within 7 days or cancelled, one refund per order, above Rs 2000 goes to human review.
+
 ## Status
 | Feature | State |
 |---|---|
@@ -40,4 +48,4 @@ Use a prompt through the gateway with `"prompt": {"name": "...", "variables": {}
 | Per-team semantic cache with TTL and hit rate (`GET /v1/cache/stats`) | Done |
 | Request traces (queue and worker), dashboard with p50/p95, errors, spend by team | Done |
 | Prompt registry with promotion, eval datasets and comparison runs | Done |
-| Agent | Pending |
+| Refund agent with tools on a mock orders database | Done |
