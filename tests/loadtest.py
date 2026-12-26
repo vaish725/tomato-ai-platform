@@ -65,13 +65,20 @@ async def one(client: httpx.AsyncClient, key: str, n: int, cache: str):
         "role": "user", "content": f"where is order {n}" + (
             # The cache skips redacted text, so only this run carries PII
             ", call me on 98765 43210" if cache == "off" else "")}]}
-    held, arrived, started = [], [], time.perf_counter()
+    held, arrived, sent = [], [], []
+
+    async def trace(name: str, _):
+        # Time from the moment the request is written, so waiting inside the
+        # test client is not blamed on the server
+        if name.endswith("send_request_headers.started"):
+            sent.append(time.perf_counter())
     async with client.stream("POST", "/v1/chat/completions",
-                             json=body, headers=headers) as response:
+                             json=body, headers=headers,
+                             extensions={"trace": trace}) as response:
         response.raise_for_status()
         async for line in response.aiter_lines():
             if '"content"' in line:
-                arrived.append((time.perf_counter() - started) * 1000)
+                arrived.append((time.perf_counter() - sent[0]) * 1000)
                 delta = json.loads(line[5:])["choices"][0]["delta"]
                 held.append(float(delta["content"].split(";")[0]))
     assert len(held) == CHUNKS, "stream was cut short"
@@ -122,7 +129,8 @@ async def main():
            "GEMINI_API_KEY": "fake", "GROQ_API_KEY": "fake",
            "GEMINI_BASE_URL": FAKE, "GROQ_BASE_URL": FAKE}
     servers = [
-        serve("tests.loadtest:fake", "9100", env),
+        # Several processes, so the fake provider is never the bottleneck
+        serve("tests.loadtest:fake --workers 4", "9100", env),
         serve("services.gateway.main:create_app --factory "
               f"--workers {WORKERS}", "9101", env)]
     try:
