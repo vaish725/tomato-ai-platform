@@ -37,6 +37,33 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(unique=True, index=True)
 
 
+class Shadow(Base):
+    """Also send a share of a team's traffic to a second provider."""
+    __tablename__ = "shadows"
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"),
+                                         primary_key=True)
+    provider: Mapped[str]
+    percent: Mapped[int]
+
+
+class ShadowResult(Base):
+    """One message answered by both; only the live answer reached the user."""
+    __tablename__ = "shadow_results"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[float]
+    team_id: Mapped[int] = mapped_column(index=True)
+    live_provider: Mapped[str]
+    shadow_provider: Mapped[str]
+    prompt: Mapped[str]  # both texts are stored redacted
+    live_text: Mapped[str]
+    shadow_text: Mapped[str]
+    live_ms: Mapped[float]
+    shadow_ms: Mapped[float]
+    live_cost_inr: Mapped[float]
+    shadow_cost_inr: Mapped[float]
+    ok: Mapped[bool]  # whether the shadow call succeeded
+
+
 class Trace(Base):
     """One gateway request; written by the worker, never on the hot path."""
     __tablename__ = "traces"
