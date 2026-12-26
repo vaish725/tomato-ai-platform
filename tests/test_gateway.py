@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from services.agent.refund import answer, no_contacts, run_tool
 from services.control.main import create_app as control_app
-from services.control.main import percentile
+from services.control.main import percentile, similarity
 from services.gateway import providers
 from services.gateway.guardrails import redact
 from services.gateway.limits import price
@@ -521,3 +521,44 @@ def test_made_up_contacts_are_blocked():
         assert no_contacts(bad).startswith("Sorry"), bad
     for fine in ["ORD-1001 refunded Rs 3400.0", "Delivered 30 days ago", None]:
         assert no_contacts(fine) == fine
+
+
+def test_shadow_traffic(client):
+    with TestClient(control_app(client.settings)) as control:
+        key = client.post("/api/eval/team").json()["api_key"]
+        team = control.get("/api/teams", headers=ADMIN).json()[-1]["id"]
+        url = f"/api/teams/{team}/shadow"
+        assert control.put(url, headers=ADMIN,
+                           json={"provider": "gemini"}).status_code == 200
+
+        async def settle():
+            await asyncio.gather(*client.app.state.shadows)
+
+        def send(**extra):
+            response = chat(client, key, **extra)
+            client.portal.call(settle)
+            return response
+
+        def used():
+            return control.get("/api/teams",
+                               headers=ADMIN).json()[-1]["tokens_used"]
+
+        # Live goes to Groq; Gemini answers on the side and is not billed
+        assert send().json()["host"] == GROQ and CALLS == [GROQ, GEMINI]
+        assert used() == USAGE["total_tokens"]
+        assert send(stream=True).status_code == 200
+        FAILS[GEMINI] = 500
+        assert send().status_code == 200
+        assert client.get("/health").json()["circuits"]["gemini"] == "closed"
+        report = control.get("/api/shadow", headers=ADMIN).json()["reports"][0]
+        assert report["messages"] == 3 and report["failed"] == 1
+        assert report["shadow"]["cost_inr"] > 0
+        control.put(url, headers=ADMIN, json={"provider": ""})
+        CALLS.clear()
+        send()
+        assert CALLS == [GROQ]
+
+
+def test_similarity():
+    assert similarity("Yes, we do.", "yes we do") == 1
+    assert similarity("a b", "c d") == 0

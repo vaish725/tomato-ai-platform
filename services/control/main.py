@@ -1,4 +1,5 @@
 """Control plane: metrics, traces, prompts, evals (admin token required)."""
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -16,7 +17,7 @@ from services.agent.refund import answer, no_contacts
 from services.gateway.guardrails import redact
 from shared.config import Settings, load_settings
 from shared.db import (ApiKey, Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
-                       Team, Trace, create_team, issue_key, seed_orders,
+                       Shadow, ShadowResult, Team, Trace, create_team, issue_key, seed_orders,
                        seed_sample)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
@@ -57,6 +58,33 @@ def summarize(traces: list[Trace], names: dict[int, str]) -> dict:
         "cost_inr": sum(t.cost_inr for t in traces),
         "teams": sorted(teams.values(), key=lambda r: -r["cost_inr"]),
     }
+
+
+def similarity(a: str, b: str) -> float:
+    """Share of words two answers have in common, from 0 to 1."""
+    left, right = (set(re.findall(r"\w+", t.lower())) for t in (a, b))
+    return len(left & right) / len(left | right) if left | right else 1.0
+
+
+def compare(rows: list[ShadowResult]) -> dict:
+    """Live against trial; speed, cost and likeness use successful pairs."""
+    good = [r for r in rows if r.ok]
+
+    def side(name: str) -> dict:
+        times = sorted(getattr(r, f"{name}_ms") for r in good)
+        return {"p50_ms": percentile(times, 50),
+                "p95_ms": percentile(times, 95),
+                "cost_inr": sum(getattr(r, f"{name}_cost_inr") for r in good)}
+
+    return {"messages": len(rows), "failed": len(rows) - len(good),
+            "similarity": (sum(similarity(r.live_text, r.shadow_text)
+                               for r in good) / len(good) if good else 0),
+            "live": side("live"), "shadow": side("shadow")}
+
+
+class Trial(BaseModel):
+    provider: Literal["", "gemini", "groq"]  # empty stops the trial
+    percent: int = Field(100, ge=1, le=100)
 
 
 class NewVersion(BaseModel):
@@ -308,6 +336,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with app.state.sessions() as session:
             await session.execute(delete(ApiKey).where(ApiKey.id == key_id))
             await session.commit()
+
+    @app.put("/api/teams/{team_id}/shadow", dependencies=registry)
+    async def set_shadow(team_id: int, body: Trial):
+        async with app.state.sessions() as session:
+            await find_team(session, team_id)
+            if body.provider:
+                await session.merge(Shadow(team_id=team_id,
+                                           **body.model_dump()))
+            else:
+                await session.execute(delete(Shadow).where(
+                    Shadow.team_id == team_id))
+            await session.commit()
+        return body
+
+    @app.get("/api/shadow", dependencies=registry)
+    async def shadow_report():
+        async with app.state.sessions() as session:
+            trials = {s.team_id: as_dict(s) for s in
+                      await session.scalars(select(Shadow))}
+            rows = list(await session.scalars(select(ShadowResult).order_by(
+                ShadowResult.id.desc()).limit(MAX_ROWS)))
+            names = dict((await session.execute(
+                select(Team.id, Team.name))).all())
+        # One report per pair, so changing the trial AI never mixes numbers
+        groups: dict[tuple, list] = {}
+        for r in rows:
+            groups.setdefault((r.team_id, r.live_provider,
+                               r.shadow_provider), []).append(r)
+        return {
+            "trials": [{**t, "team": names.get(i, "?")}
+                       for i, t in trials.items()],
+            "reports": [{"team": names.get(team, "?"), "live_provider": a,
+                         "shadow_provider": b, **compare(group)}
+                        for (team, a, b), group in groups.items()],
+            "samples": [{**as_dict(r), "team": names.get(r.team_id, "?")}
+                        for r in rows[:10]],
+        }
 
     async def team_key(name: str) -> str:
         """One gateway team per built-in client; a fresh key per process."""
