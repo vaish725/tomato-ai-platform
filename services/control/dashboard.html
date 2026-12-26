@@ -467,7 +467,7 @@
     const examples = h("div", {className: "examples"});
     const suggest = () => examples.replaceChildren(...(mode.value === "Chat" ?
       ["My number is 98765 43210. Where is my refund?", "I have a peanut allergy, is the biryani safe?",
-        "Write me a poem"] :
+        "मेरा नंबर ९८७६५ ४३२१० है, रिफंड कब आएगा?", "Write me a poem"] :
       ["Refund order ORD-1001, it arrived cold", "Refund my party platter", "Refund the dosa"])
       .map(text => button(text, () => { message.value = text; message.focus(); }, "plain")));
     suggest();
