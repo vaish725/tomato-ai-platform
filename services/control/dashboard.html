@@ -14,6 +14,7 @@
   h2 { font-size: 1rem; margin: 0 0 .5rem; }
   .brand { font-size: 1.05rem; font-weight: 700; padding: .25rem .6rem .75rem; }
   .brand { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+  nav .brand { padding-inline: 0; }
   /* Negative margin centres the name on the tomato body, below its leaves */
   .brand img { height: 2.75rem; margin-top: -.3rem; }
   #login { max-width: 320px; margin: 18vh auto; display: grid; gap: .75rem; }
@@ -82,7 +83,18 @@
   .key { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
   #note { position: fixed; right: 1rem; bottom: 1rem; max-width: 360px; background: var(--ink); color: #fff;
     border-radius: 8px; padding: .6rem 1rem; }
+  .fold { margin-left: auto; padding: .25rem; background: none; border: 0; color: var(--soft); line-height: 0; }
+  /* Collapsing is for wide screens; on narrow ones the menu is already a bar */
+  @media (min-width: 801px) {
+    /* The panel goes; logo, name and button line up with the page below */
+    #app.folded { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .folded nav { justify-self: start; background: none; border: 0; padding: 1rem 2rem 0; }
+    .folded nav a { display: none; }
+    .folded nav .brand { padding-bottom: 0; }
+    .folded main { padding-top: .75rem; }
+  }
   @media (max-width: 800px) {
+    .fold { display: none; }
     #app, .split { grid-template-columns: 1fr; }
     nav { display: flex; flex-wrap: wrap; }
     main { padding: 1rem; }
@@ -517,6 +529,20 @@
   });
   document.querySelectorAll(".brand").forEach(brand =>
     brand.prepend(h("img", {src: $("logo").href, alt: ""})));
+  // The choice is remembered in this browser
+  const fold = h("button", {type: "button", className: "fold", innerHTML:
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
+    '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>'});
+  const folded = on => {
+    $("app").classList.toggle("folded", on);
+    fold.title = on ? "Show menu" : "Hide menu";
+    fold.setAttribute("aria-label", fold.title);
+    fold.setAttribute("aria-expanded", !on);
+    localStorage.folded = on ? "1" : "";
+  };
+  fold.onclick = () => folded(!$("app").classList.contains("folded"));
+  $("nav").querySelector(".brand").append(fold);
+  folded(!!localStorage.folded);
   addEventListener("hashchange", show);
   if (sessionStorage.token) show();
 </script>
