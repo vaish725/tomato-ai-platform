@@ -15,9 +15,11 @@ EMBED_MODEL = "gemini-embedding-2"
 MAX_ENTRIES = 100    # newest answers kept per scope
 MAX_CHARS = 8000     # longer prompts are not cached
 # Words that flip a meaning while barely moving the embedding
-NEGATIONS = re.compile(r"\b(?:no|not|never|without|cannot)\b|n't\b", re.I)
+NEGATIONS = re.compile(
+    r"\b(?:no|not|never|without|cannot)\b|n't\b"
+    r"|(?<![\u0900-\u097F])(?:नहीं|नही|मत|न|बिना)(?![\u0900-\u097F])", re.I)
 NUMBERS = re.compile(r"\d+(?:[.,]\d+)*")
-PLACEHOLDERS = re.compile(r"\[(?:EMAIL|PAN|PHONE|AADHAAR)\]")
+PLACEHOLDERS = re.compile(r"\[(?:EMAIL|PAN|PHONE|AADHAAR|NAME)\]")
 
 
 @dataclass

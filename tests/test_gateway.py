@@ -12,6 +12,7 @@ from services.agent.refund import answer, no_contacts, run_tool
 from services.control.main import create_app as control_app
 from services.control.main import percentile, similarity
 from services.gateway import providers
+from services.gateway.cache import scope_for
 from services.gateway.guardrails import redact
 from services.gateway.limits import price
 from services.gateway.main import create_app
@@ -608,3 +609,13 @@ def test_mcp_server(client):
         assert tool("team_budgets", extra=1)["isError"]
         assert rpc("tools/call", name="drop").json()["error"]["code"] == -32602
         assert rpc("nope").json()["error"]["code"] == -32601
+
+
+@pytest.mark.parametrize("first,second", [
+    ("मेरा नाम आशा है", "मेरा नाम रवि है"),  # both become [NAME]
+    ("रिफंड हुआ है", "रिफंड नहीं हुआ है"),
+])
+def test_cache_keeps_hindi_requests_apart(first, second):
+    keys = [scope_for(1, {"messages": [{"role": "user", "content": redact(t)}]})
+            for t in (first, second)]
+    assert keys[1] is None or keys[0][0] != keys[1][0]
