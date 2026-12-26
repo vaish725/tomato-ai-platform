@@ -17,14 +17,43 @@ PII = [
 ]
 
 
+# For matching only: Devanagari digits become ASCII and other Devanagari a
+# space, one character each, so match positions still fit the original text
+HINDI = {code: " " for code in range(0x900, 0x980)}
+HINDI.update({0x966 + n: str(n) for n in range(10)})
+
+# Numbers typed out as Hindi words, ten or more in a row
+WORDS = ("शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|छः|छे|सात|आठ|नौ")
+SPOKEN = re.compile(rf"(?<![\u0900-\u097F])(?:(?:{WORDS})[ ,-]+){{9,}}"
+                    rf"(?:{WORDS})(?![\u0900-\u097F])")
+# Up to three words between "my name is" and "hai", in either script
+NAME = re.compile(
+    r"(मेरा नाम |(?i:\bmera na+m ))(?!क्या|kya)"
+    r"[^\s।.,!?]+(?: [^\s।.,!?]+){0,2}?"
+    r"(?= (?:है|हैं|(?i:hai))(?![\w\u0900-\u097F]))")
+
+
+def redact_text(text: str) -> str:
+    text = NAME.sub(r"\1[NAME]", text)
+    text = SPOKEN.sub(lambda m: "[AADHAAR]" if len(
+        re.findall(WORDS, m[0])) == 12 else "[PHONE]", text)
+    plain = text.translate(HINDI)
+    for label, pattern in PII:
+        mask = f"[{label}]"
+        # Right to left, so earlier positions stay valid
+        for match in reversed(list(pattern.finditer(plain))):
+            start, end = match.span()
+            text = text[:start] + mask + text[end:]
+            plain = plain[:start] + mask + plain[end:]
+    return text
+
+
 def redact(value):
     """Mask PII in every string of a JSON value."""
     if isinstance(value, str):
         if value.startswith("data:"):  # base64 attachments are not text
             return value
-        for label, pattern in PII:
-            value = pattern.sub(f"[{label}]", value)
-        return value
+        return redact_text(value)
     if isinstance(value, list):
         return [redact(item) for item in value]
     if isinstance(value, dict):

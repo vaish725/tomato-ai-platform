@@ -75,6 +75,7 @@ The target of p95 under 50 ms holds for staggered traffic. A simultaneous burst 
 | Routing policies, fallback, circuit breaker, chaos header | Done |
 | Token and INR budgets, per-key rate limits, usage accounting | Done |
 | PII redaction, blocked topics, JSON schema repair | Done |
+| Hindi PII: Devanagari digits, numbers in words, names after "मेरा नाम" (addresses not covered) | Done |
 | Per-team semantic cache with TTL and hit rate (`GET /v1/cache/stats`) | Done |
 | Request traces (queue and worker), dashboard with p50/p95, errors, spend by team | Done |
 | Prompt registry with promotion, eval datasets and comparison runs | Done |

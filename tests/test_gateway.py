@@ -242,6 +242,16 @@ def test_price():
     ("PAN ABCDE1234F", "PAN [PAN]"),
     ("aadhaar 2345 6789 0123", "aadhaar [AADHAAR]"),
     ("order 12345, Rs 4500, call_9876543210", None),
+    ("मेरा नंबर ९८७६५ ४३२१० है", "मेरा नंबर [PHONE] है"),
+    ("फोन +९१ ९८७६५४३२१०।", "फोन [PHONE]।"),
+    ("नंबर9876543210है", "नंबर[PHONE]है"),
+    ("आधार २३४५ ६७८९ ०१२३", "आधार [AADHAAR]"),
+    ("नौ आठ सात छह पांच चार तीन दो एक शून्य", "[PHONE]"),
+    ("मेरा नाम राहुल शर्मा है", "मेरा नाम [NAME] है"),
+    ("Mera naam Asha hai", "Mera naam [NAME] hai"),
+    ("मेरा नाम क्या है?", None),
+    ("मेरा नाम बदल दो।", None),
+    ("एक दो तीन समोसे, ऑर्डर १२३४५", None),
 ])
 def test_redact(text, masked):
     assert redact(text) == (masked or text)
