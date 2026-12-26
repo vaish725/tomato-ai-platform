@@ -562,3 +562,39 @@ def test_shadow_traffic(client):
 def test_similarity():
     assert similarity("Yes, we do.", "yes we do") == 1
     assert similarity("a b", "c d") == 0
+
+
+def test_mcp_server(client):
+    key = new_key(client)
+    chat(client, key)
+    chat(client, key, messages=[])
+    store_traces(client)
+    with TestClient(control_app(client.settings)) as control:
+        def rpc(method, **params):
+            return control.post("/mcp", headers=ADMIN, json={
+                "jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+        def tool(name, **arguments):
+            result = rpc("tools/call", name=name, arguments=arguments).json()
+            return result["result"]
+
+        def data(name, **arguments):
+            return json.loads(tool(name, **arguments)["content"][0]["text"])
+
+        assert control.post("/mcp", json={}).status_code == 401
+        hello = rpc("initialize", protocolVersion="2025-03-26").json()
+        assert hello["result"]["protocolVersion"] == "2025-03-26"
+        note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        assert control.post("/mcp", headers=ADMIN,
+                            json=note).status_code == 202
+        assert len(rpc("tools/list").json()["result"]["tools"]) == 4
+        assert data("team_spend", day="today")["teams"][0]["requests"] == 2
+        assert data("team_spend")["teams"] == []  # nothing yesterday
+        assert data("platform_health")["requests"] == 2
+        assert data("recent_failures")[0]["status"] == 400
+        assert data("team_budgets")[0]["spent_inr"] > 0
+        assert tool("team_spend", day="2026-01-01")["isError"]
+        assert data("team_spend", date="2026-01-01")["date"] == "2026-01-01"
+        assert tool("team_budgets", extra=1)["isError"]
+        assert rpc("tools/call", name="drop").json()["error"]["code"] == -32602
+        assert rpc("nope").json()["error"]["code"] == -32601

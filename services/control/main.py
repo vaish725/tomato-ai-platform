@@ -8,12 +8,13 @@ from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from services.agent.refund import answer, no_contacts
+from services.control import mcp
 from services.gateway.guardrails import redact
 from shared.config import Settings, load_settings
 from shared.db import (ApiKey, Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
@@ -215,6 +216,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def dashboard():
         return DASHBOARD.read_text()
+
+    @app.post("/mcp", dependencies=[Depends(admin)])
+    async def mcp_server(message: dict):
+        reply = await mcp.handle(message, app.state.sessions, summarize)
+        return reply or Response(status_code=202)
 
     @app.get("/api/metrics", dependencies=[Depends(admin)])
     async def metrics(hours: float = Query(24, gt=0, le=720)):

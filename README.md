@@ -48,6 +48,13 @@ The refund policy is enforced by the tools: own orders only, delivered within 7 
 ## Shadow traffic
 The Silent trial page (or `PUT /api/teams/{id}/shadow`) also sends a share of a team's messages to a second provider after the user has been answered. `GET /api/shadow` compares the two on failures, latency, cost and wording overlap. Trial calls use provider quota but are not charged to the team, and are skipped when 20 are already running.
 
+## MCP server
+The control service answers MCP at `POST /mcp` with the admin token, so an assistant can be asked "which team spent the most yesterday?". Tools are read-only: `team_spend`, `platform_health`, `team_budgets`, `recent_failures`. Days are in IST.
+
+```
+claude mcp add --transport http tomato <control-url>/mcp --header "Authorization: Bearer <ADMIN_TOKEN>"
+```
+
 ## Load test
 `python tests/loadtest.py` runs 50 concurrent streams (1000 requests) through the gateway with Postgres and Redis, against a fake provider. Set `DATABASE_URL` and `REDIS_URL` first.
 Overhead is client time minus provider time, on a 10 core laptop with Docker, one gateway worker as deployed:
@@ -75,3 +82,4 @@ The target of p95 under 50 ms holds for staggered traffic. A simultaneous burst 
 | Admin UI for teams, keys, budgets and policies | Done |
 | Load test with 50 concurrent streams | Done |
 | Shadow traffic with comparison report | Done |
+| MCP server over the platform | Done |
