@@ -346,6 +346,50 @@
       button("Refresh", show, "plain")), h("div", {className: "split"}, results, form)];
   }
 
+  async function shadow() {
+    const [data, teams] = await Promise.all([get("/api/shadow"), get("/api/teams")]);
+    const AI = {gemini: "Google Gemini", groq: "Groq"};
+    const people = teams.filter(t => !isTest(t));
+    const team = options(people.map(t => [String(t.id), t.name]));
+    const trial = options([...Object.entries(AI), ["", "Nothing (stop the trial)"]]);
+    const share = h("input", {type: "number", min: 1, max: 100, value: 100, required: true});
+    // Show what the chosen team is running now
+    const current = () => {
+      const running = data.trials.find(t => String(t.team_id) === team.value);
+      trial.value = running ? running.provider : "gemini";
+      share.value = running ? running.percent : 100;
+    };
+    team.onchange = current;
+    current();
+    const save = event => {
+      event.preventDefault();
+      change(() => api("PUT", `/api/teams/${team.value}/shadow`,
+        {provider: trial.value, percent: Number(share.value)}));
+    };
+    const form = card(h("h2", {}, "Set up a trial"), people.length ? h("form", {onsubmit: save},
+      field("Team", team), field("Also ask", trial), field("For this % of messages", share),
+      h("button", {}, "Save")) : h("a", {href: "#Teams"}, "First create a team"),
+      h("br", {}), data.trials.length ? table([["Team", t => t.team], ["Also asking", t => AI[t.provider]],
+        ["Share", t => t.percent + "%"]], data.trials) : h("small", {}, "No trial is running."));
+    const seconds = ms => (ms / 1000).toFixed(1) + " s";
+    const report = r => card(h("h2", {}, r.team + ": " + AI[r.live_provider] + " vs " + AI[r.shadow_provider]),
+      h("small", {}, count(r.messages, "message") + ", " + r.failed + " failed on trial" +
+        (r.messages === r.failed ? "" : ", answers " + Math.round(r.similarity * 100) + "% alike in wording")),
+      r.messages === r.failed ? h("p", {}, "Nothing to compare yet: the trial AI has not answered.") :
+      table([["", x => x[0]], [AI[r.live_provider] + " (users see)", x => x[1]],
+        [AI[r.shadow_provider] + " (trial)", x => x[2]]],
+        [["Typical time", seconds(r.live.p50_ms), seconds(r.shadow.p50_ms)],
+          ["Slowest 5%", seconds(r.live.p95_ms), seconds(r.shadow.p95_ms)],
+          ["Total cost", money(r.live.cost_inr), money(r.shadow.cost_inr)]]));
+    const samples = data.samples.length ? card(h("h2", {}, "Latest answers side by side"),
+      table([["Message", s => s.prompt], ["Users saw", s => s.live_text],
+        ["Trial answered", s => s.ok ? s.shadow_text : badge("Failed", "bad")]], data.samples)) : null;
+    return [head("Silent trial", "Test another AI on real messages. Users never see its answers.",
+      button("Refresh", show, "plain")),
+      h("div", {className: "split"}, h("div", {style: "min-width:0"}, data.reports.length ? data.reports.map(report) :
+        card("No results yet. Set up a trial, then send messages from Try it."), samples), form)];
+  }
+
   let playground_view = null;  // built once so the conversation survives navigation
   async function playground() {
     const orders = await get("/api/agent/orders");
@@ -438,9 +482,9 @@
   }
 
   const pages = {Overview: overview, Traces: traces, Teams: teams, Prompts: prompts, Evals: evals,
-    Playground: playground};
+    Shadow: shadow, Playground: playground};
   const MENU = {Overview: "Home", Traces: "Requests", Teams: "Teams", Prompts: "Instructions",
-    Evals: "Quality tests", Playground: "Try it"};
+    Evals: "Quality tests", Shadow: "Silent trial", Playground: "Try it"};
   $("nav").append(...Object.keys(pages).map(name => h("a", {href: "#" + name}, MENU[name])));
 
   let shown = 0;  // ignore a slow page that was left before it loaded
