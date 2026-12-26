@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import random
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -19,18 +20,30 @@ from services.gateway.cache import (SemanticCache, cacheable_answer,
                                     cached_completion)
 from services.gateway.guardrails import (add_usage_blocks, as_sse,
                                          blocked_topic, output_validator,
-                                         redact_body, repair_body, violation)
+                                         redact, redact_body, repair_body, violation)
 from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
-from services.gateway.providers import POLICIES, Health, chain_for, route
+from services.gateway.providers import (POLICIES, Health, call, chain_for,
+                                        route)
 from shared.config import TRACE_STREAM, Settings, load_settings
-from shared.db import (Base, add_usage, hash_key, render_prompt,
-                       team_for_key)
+from shared.db import (Base, Shadow, ShadowResult, add_usage, hash_key,
+                       render_prompt, team_for_key)
 
 
 def error(status: int, message: str, kind: str) -> JSONResponse:
     # Same error shape as OpenAI, so client SDKs parse it
     return JSONResponse({"error": {"message": message, "type": kind}}, status)
+
+
+MAX_SHADOWS = 20  # beyond this, comparisons are skipped, never queued
+
+
+def answer_text(completion: dict) -> str:
+    """The reply as text; tool calls are shown by name and arguments."""
+    message = (completion.get("choices") or [{}])[0].get("message") or {}
+    calls = [f"{c['function']['name']}({c['function']['arguments']})"
+             for c in message.get("tool_calls") or []]
+    return redact(message.get("content") or " ".join(calls))[:2000]
 
 
 def create_app(settings: Settings | None = None,
@@ -60,6 +73,7 @@ def create_app(settings: Settings | None = None,
             settings.providers.get("gemini"),
             settings.cache_threshold, settings.cache_ttl)
         yield
+        await asyncio.gather(*shadows, return_exceptions=True)
         await asyncio.gather(*publishing)  # do not drop traces on shutdown
         await app.state.client.aclose()
         await app.state.redis.aclose()
@@ -94,6 +108,45 @@ def create_app(settings: Settings | None = None,
         task = asyncio.create_task(publish(trace))
         publishing.add(task)
         task.add_done_callback(publishing.discard)
+
+    shadows: set[asyncio.Task] = set()
+    app.state.shadows = shadows
+
+    async def mirror(team_id: int, body: dict, live: dict):
+        """Ask the team's trial provider too. Runs after the live answer, so
+        it cannot slow it, and never touches breakers or team budgets."""
+        try:
+            async with app.state.sessions() as session:
+                trial = await session.get(Shadow, team_id)
+            provider = trial and settings.providers.get(trial.provider)
+            if (not provider or provider.name == live["provider"]
+                    or random.random() * 100 >= trial.percent):
+                return
+            request = {k: v for k, v in body.items()
+                       if k not in ("stream", "stream_options")}
+            started, text, cost, ok = time.perf_counter(), "", 0.0, False
+            try:
+                reply = await call(app.state.client, provider, request)
+                if ok := 200 <= reply.status < 300:
+                    completion = json.loads(reply.content)
+                    text = answer_text(completion)
+                    cost = price(completion.get("usage") or estimate(
+                        request["messages"], len(reply.content)),
+                        provider, settings.usd_inr)[1]
+            except (httpx.HTTPError, ValueError):
+                ok = False
+            async with app.state.sessions() as session:
+                session.add(ShadowResult(
+                    ts=time.time(), team_id=team_id,
+                    live_provider=live["provider"],
+                    shadow_provider=provider.name, prompt=live["prompt"],
+                    live_text=live["text"], shadow_text=text,
+                    live_ms=live["ms"],
+                    shadow_ms=(time.perf_counter() - started) * 1000,
+                    live_cost_inr=live["cost"], shadow_cost_inr=cost, ok=ok))
+                await session.commit()
+        except Exception:
+            logging.warning("shadow comparison failed", exc_info=True)
 
     async def authenticate(request: Request):
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
@@ -222,16 +275,29 @@ def create_app(settings: Settings | None = None,
                     headers=hit_headers, media_type="text/event-stream")
             return JSONResponse(hit, headers=hit_headers)
 
+        served: dict = {}  # which provider answered, and when it was asked
+
         async def remember(completion: dict):
+            if served and len(shadows) < MAX_SHADOWS:
+                task = asyncio.create_task(mirror(team.id, body, {
+                    "provider": served["provider"], "prompt": trace["prompt"],
+                    "text": answer_text(completion), "cost": trace["cost_inr"],
+                    "ms": (time.perf_counter() - served["asked"]) * 1000}))
+                shadows.add(task)
+                task.add_done_callback(shadows.discard)
             if found and (answer := cacheable_answer(completion)):
                 await app.state.cache.store(found, answer)
 
         async def ask(request_body: dict):
-            return await route(
+            served.setdefault("asked", time.perf_counter())
+            reply = await route(
                 app.state.client, chain, request_body, breakers,
                 chaos.removeprefix("fail-provider="),
                 # Simulated failures trip breakers only on test deployments
                 record_chaos=settings.eval_hooks)
+            if reply:
+                served["provider"] = reply.provider.name
+            return reply
 
         async def record(provider, usage: dict):
             tokens, cost = price(usage, provider, settings.usd_inr)
