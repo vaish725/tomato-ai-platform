@@ -1,6 +1,8 @@
 fastapi
 uvicorn[standard]
 httpx
+# httpx imports this on every request; without it each call searches the disk
+sniffio
 sqlalchemy[asyncio]
 asyncpg
 redis
