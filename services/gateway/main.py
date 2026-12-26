@@ -23,8 +23,8 @@ from services.gateway.guardrails import (add_usage_blocks, as_sse,
                                          redact, redact_body, repair_body, violation)
 from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
-from services.gateway.providers import (POLICIES, Health, call, chain_for,
-                                        route)
+from services.gateway.providers import (POLICIES, Health, Pooled, call,
+                                        chain_for, route)
 from shared.config import TRACE_STREAM, Settings, load_settings
 from shared.db import (Base, Shadow, ShadowResult, add_usage, hash_key,
                        render_prompt, team_for_key)
@@ -62,11 +62,8 @@ def create_app(settings: Settings | None = None,
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         # One shared client reuses connections and keeps overhead low
         app.state.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(20, connect=5), transport=transport,
-            # The default keeps 20 idle connections, so busier traffic would
-            # keep paying a new handshake to the provider
-            limits=httpx.Limits(max_connections=500,
-                                max_keepalive_connections=100))
+            timeout=httpx.Timeout(20, connect=5),
+            transport=transport or Pooled())
         app.state.redis = redis or from_url(settings.redis_url)
         app.state.cache = SemanticCache(
             app.state.redis, app.state.client,

@@ -1,5 +1,6 @@
 """Routing policies, fallback and circuit breaker (providers speak OpenAI)."""
 import asyncio
+import itertools
 import random
 import time
 from collections.abc import AsyncIterator
@@ -17,6 +18,31 @@ FAILURE_THRESHOLD = 5   # consecutive failures that open the circuit
 COOLDOWN = 30           # seconds open before one probe is allowed
 # Provider-side config errors (bad key, missing model): fall back, no retry
 SKIP = {401, 403, 404}
+
+
+POOLS = 8
+
+
+class Pooled(httpx.AsyncBaseTransport):
+    """Several small connection pools used in turn.
+
+    httpx rescans its whole pool on every request, so one large pool costs
+    CPU that grows with the square of the concurrency."""
+
+    def __init__(self):
+        # The default keeps 20 idle connections in total, so this keeps the
+        # same order of magnitude warm and avoids new handshakes
+        self.pools = [httpx.AsyncHTTPTransport(limits=httpx.Limits(
+            max_connections=64, max_keepalive_connections=16))
+            for _ in range(POOLS)]
+        self.turn = itertools.cycle(self.pools)
+
+    async def handle_async_request(self, request):
+        return await next(self.turn).handle_async_request(request)
+
+    async def aclose(self):
+        for pool in self.pools:
+            await pool.aclose()
 
 
 class Health:
