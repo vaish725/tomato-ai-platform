@@ -10,6 +10,13 @@ An internal LLM gateway: one OpenAI-compatible endpoint for every team, with rou
 
 Both providers run on free tiers, so a daily quota can run out; the gateway then falls back to the other one.
 
+## Screenshots
+Taken from a local run.
+
+![Home: requests, response time, spend and failures](docs/screenshots/home.png)
+![Try it: the refund agent and what happened to the message](docs/screenshots/try-it.png)
+![Teams: spending limits and keys](docs/screenshots/teams.png)
+
 ## Feature status
 | Requirement | What works | State |
 |---|---|---|
