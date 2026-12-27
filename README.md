@@ -121,7 +121,7 @@ The median run meets p95 under 50 ms in every case with one gateway worker, as d
 Bursts got under the target by splitting provider connections into 8 small pools (httpx rescans its whole pool on every request) and installing `sniffio`.
 
 ## AI usage log
-Built with an AI coding assistant (Claude Code). I set the scope and order of work, reviewed the running product, and decided what to commit. The assistant wrote code, tests and documentation and ran the checks.
+Built with an AI coding assistant (Claude Code). I set the scope and order of work, reviewed the running product, and decided what to commit. The assistant wrote code and tests and ran the checks.
 
 | Date (Dec 2026) | Work done with the assistant |
 |---|---|
@@ -129,7 +129,7 @@ Built with an AI coding assistant (Claude Code). I set the scope and order of wo
 | 23 | Routing, fallback, circuit breaker, budgets, rate limits, guardrails |
 | 24 | Semantic cache, traces, metrics |
 | 25 | Prompt registry, evals, refund agent, admin UI, load test, shadow traffic, MCP server |
-| 26 | Hindi PII, UI polish, A/B routing, documentation |
+| 26 | Hindi PII, UI polish, A/B routing |
 
 Problems found by using the product and fixed: the chat invented phone numbers and emails (now constrained and filtered), pages were unclear to new users (rewritten in plain language), and the MCP tool was sent the wrong date across time zones (input restricted).
 
