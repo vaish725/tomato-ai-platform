@@ -18,7 +18,7 @@ from services.control import mcp
 from services.gateway.guardrails import redact
 from shared.config import Settings, load_settings
 from shared.db import (ApiKey, Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
-                       Shadow, ShadowResult, Team, Trace, create_team, issue_key, seed_orders,
+                       Shadow, ShadowResult, SplitTest, Team, Trace, create_team, issue_key, seed_orders,
                        seed_sample)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
@@ -81,6 +81,32 @@ def compare(rows: list[ShadowResult]) -> dict:
             "similarity": (sum(similarity(r.live_text, r.shadow_text)
                                for r in good) / len(good) if good else 0),
             "live": side("live"), "shadow": side("shadow")}
+
+
+def split_report(traces: list[Trace]) -> dict:
+    """Both groups; speed and cost count only requests the group's own
+    provider answered."""
+    def arm(name: str) -> dict:
+        rows = [t for t in traces if t.route == f"ab:{name}"]
+        good = [t for t in rows if t.status < 400 and not t.fallback]
+        times = sorted(t.latency_ms for t in good)
+        return {"requests": len(rows),
+                "failed": sum(t.status >= 400 for t in rows),
+                "fallbacks": sum(t.fallback for t in rows),
+                "p50_ms": percentile(times, 50),
+                "p95_ms": percentile(times, 95),
+                "cost_inr": sum(t.cost_inr for t in good) / (len(good) or 1)}
+
+    return {"a": arm("a"), "b": arm("b")}
+
+
+Name = Literal["gemini", "groq"]
+
+
+class Split(BaseModel):
+    provider_a: Name | Literal[""]  # empty stops the test
+    provider_b: Name = "groq"
+    percent_b: int = Field(50, ge=1, le=99)
 
 
 class Trial(BaseModel):
@@ -344,6 +370,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with app.state.sessions() as session:
             await session.execute(delete(ApiKey).where(ApiKey.id == key_id))
             await session.commit()
+
+    @app.put("/api/teams/{team_id}/split", dependencies=registry)
+    async def set_split(team_id: int, body: Split):
+        if body.provider_a == body.provider_b:
+            raise HTTPException(400, "Pick two different AI services")
+        async with app.state.sessions() as session:
+            await find_team(session, team_id)
+            if body.provider_a:
+                await session.merge(SplitTest(
+                    team_id=team_id, since=time.time(), **body.model_dump()))
+            else:
+                await session.execute(delete(SplitTest).where(
+                    SplitTest.team_id == team_id))
+            await session.commit()
+        return body
+
+    @app.get("/api/split", dependencies=registry)
+    async def splits():
+        async with app.state.sessions() as session:
+            names = dict((await session.execute(
+                select(Team.id, Team.name))).all())
+            found = []
+            for test in await session.scalars(select(SplitTest)):
+                traces = list(await session.scalars(select(Trace).where(
+                    Trace.team_id == test.team_id, Trace.ts >= test.since,
+                    Trace.route.in_(("ab:a", "ab:b"))
+                ).order_by(Trace.ts.desc()).limit(MAX_ROWS)))
+                found.append({**as_dict(test), "team": names[test.team_id],
+                              **split_report(traces)})
+        return found
 
     @app.put("/api/teams/{team_id}/shadow", dependencies=registry)
     async def set_shadow(team_id: int, body: Trial):

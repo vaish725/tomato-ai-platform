@@ -619,3 +619,34 @@ def test_cache_keeps_hindi_requests_apart(first, second):
     keys = [scope_for(1, {"messages": [{"role": "user", "content": redact(t)}]})
             for t in (first, second)]
     assert keys[1] is None or keys[0][0] != keys[1][0]
+
+
+def test_split_routing(client):
+    with TestClient(control_app(client.settings)) as control:
+        key = new_key(client)
+        team = control.get("/api/teams", headers=ADMIN).json()[-1]["id"]
+
+        def put(**body):
+            return control.put(f"/api/teams/{team}/split", headers=ADMIN,
+                               json=body)
+
+        assert put(provider_a="groq", provider_b="groq").status_code == 400
+        assert put(provider_a="gemini", provider_b="groq").status_code == 200
+        seen = {}
+        for n in range(20):
+            reply = chat(client, key, user=f"user{n}@x.com")
+            seen[reply.headers["x-tomato-arm"]] = reply.json()["host"]
+        assert seen == {"a": GEMINI, "b": GROQ}
+        # Same user, same group; a named model is left out of the test
+        arms = {chat(client, key, user="u1").headers["x-tomato-arm"]
+                for _ in range(5)}
+        assert len(arms) == 1
+        named = chat(client, key, model="gemini-flash-lite-latest")
+        assert "x-tomato-arm" not in named.headers
+        store_traces(client)
+        report = control.get("/api/split", headers=ADMIN).json()[0]
+        assert report["a"]["requests"] + report["b"]["requests"] == 25
+        assert report["a"]["cost_inr"] > report["b"]["cost_inr"] > 0
+        put(provider_a="")
+        assert "x-tomato-arm" not in chat(client, key).headers
+        assert control.get("/api/split", headers=ADMIN).json() == []
