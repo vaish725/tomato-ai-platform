@@ -24,7 +24,7 @@ from services.gateway.guardrails import (add_usage_blocks, as_sse,
 from services.gateway.limits import (estimate, metered, over_budget,
                                      over_rpm, price)
 from services.gateway.providers import (POLICIES, Health, Pooled, call,
-                                        chain_for, route)
+                                        chain_for, pick_arm, route)
 from shared.config import TRACE_STREAM, Settings, load_settings
 from shared.db import (Base, Shadow, ShadowResult, add_usage, hash_key,
                        render_prompt, team_for_key)
@@ -148,13 +148,13 @@ def create_app(settings: Settings | None = None,
     async def authenticate(request: Request):
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not key:
-            return None, key
+            return None, None, key
         async with app.state.sessions() as session:
-            return await team_for_key(session, key), key
+            return *await team_for_key(session, key), key
 
     @app.get("/v1/cache/stats")
     async def cache_stats(request: Request):
-        team, _ = await authenticate(request)
+        team, _, _ = await authenticate(request)
         if team is None:
             return error(401, "Invalid API key", "authentication_error")
         return await app.state.cache.stats(team.id)
@@ -162,7 +162,7 @@ def create_app(settings: Settings | None = None,
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         started = time.perf_counter()
-        team, key = await authenticate(request)
+        team, test, key = await authenticate(request)
         if team is None:
             return error(401, "Invalid API key", "authentication_error")
 
@@ -174,7 +174,7 @@ def create_app(settings: Settings | None = None,
             "stream": False, "prompt": "",
         }
         try:
-            response = await complete(request, team, key, trace)
+            response = await complete(request, team, test, key, trace)
         except BaseException:
             emit(trace, started)
             raise
@@ -211,7 +211,8 @@ def create_app(settings: Settings | None = None,
         response.body_iterator = traced()
         return response
 
-    async def complete(request: Request, team, key: str, trace: dict):
+    async def complete(request: Request, team, test, key: str,
+                       trace: dict):
         if await over_rpm(app.state.redis, hash_key(key), team.rpm):
             response = error(429, f"Rate limit of {team.rpm} requests per "
                              "minute exceeded", "rate_limit_exceeded")
@@ -237,6 +238,9 @@ def create_app(settings: Settings | None = None,
             body["messages"] = [{"role": role, "content": text}, *messages]
         if not isinstance(body, dict) or not body.get("messages"):
             return error(400, "messages is required", "invalid_request_error")
+        # Read before redaction, which would merge users that look like PII.
+        # It is only hashed, never stored or forwarded from here
+        user = str(body.get("user") or "")
         # Redact first: everything below only ever sees masked text
         body = redact_body(body)
         trace["stream"] = bool(body.get("stream"))
@@ -256,11 +260,22 @@ def create_app(settings: Settings | None = None,
 
         chain = chain_for(body.get("model", ""), team.policy,
                           settings.providers, breakers)
+        # A/B test: only requests that leave the choice to the gateway
+        arm, named = None, {p.model for p in settings.providers.values()}
+        if (test and body.get("model") not in named | set(POLICIES)
+                and {test.provider_a, test.provider_b}
+                <= settings.providers.keys()):
+            arm = pick_arm(test.percent_b, user)
+            first = test.provider_b if arm == "b" else test.provider_a
+            chain = sorted(chain, key=lambda p: p.name != first)
+            trace["route"] = f"ab:{arm}"
         # Test header: "fail-provider=<name>"
         chaos = request.headers.get("x-tomato-chaos", "")
         # Chaos tests must reach providers; clients can also opt out
         found = None
-        if not chaos and request.headers.get("x-tomato-cache") != "off":
+        # A cached answer could come from the other group, so tests skip it
+        if (not arm and not chaos
+                and request.headers.get("x-tomato-cache") != "off"):
             found = await app.state.cache.lookup(team.id, body)
         if found and found.answer is not None:
             hit = cached_completion(found.answer, body.get("model", ""))
@@ -308,7 +323,8 @@ def create_app(settings: Settings | None = None,
         def reply_headers(reply):
             return {"x-tomato-provider": reply.provider.name,
                     "x-tomato-fallback": str(reply.provider != chain[0]).lower(),
-                    "x-tomato-cache": "miss" if found else "skip"}
+                    "x-tomato-cache": "miss" if found else "skip",
+                    **({"x-tomato-arm": arm} if arm else {})}
 
         def passthrough(reply):
             if reply is None:

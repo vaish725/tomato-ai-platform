@@ -37,6 +37,17 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(unique=True, index=True)
 
 
+class SplitTest(Base):
+    """A/B routing: a share of a team's traffic goes to provider_b."""
+    __tablename__ = "split_tests"
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"),
+                                         primary_key=True)
+    provider_a: Mapped[str]
+    provider_b: Mapped[str]
+    percent_b: Mapped[int]
+    since: Mapped[float]  # changing the test starts a fresh comparison
+
+
 class Shadow(Base):
     """Also send a share of a team's traffic to a second provider."""
     __tablename__ = "shadows"
@@ -226,9 +237,13 @@ async def issue_key(session: AsyncSession, team: Team) -> str:
     return key
 
 
-async def team_for_key(session: AsyncSession, key: str) -> Team | None:
-    query = select(Team).join(ApiKey, ApiKey.team_id == Team.id)
-    return await session.scalar(query.where(ApiKey.key_hash == hash_key(key)))
+async def team_for_key(session: AsyncSession, key: str):
+    """(team, its split test or None) for a key, in a single query."""
+    query = (select(Team, SplitTest).join(ApiKey, ApiKey.team_id == Team.id)
+             .outerjoin(SplitTest, SplitTest.team_id == Team.id))
+    row = (await session.execute(
+        query.where(ApiKey.key_hash == hash_key(key)))).first()
+    return (row[0], row[1]) if row else (None, None)
 
 
 async def add_usage(session: AsyncSession, team_id: int, tokens: int,

@@ -41,6 +41,7 @@ The hot path ends when the reply is sent. The trace is published by a background
 
 ## Routing and circuit breaker
 - Policies order providers by price (`cheapest`), moving average latency (`fastest`) or a fixed rank (`quality`). A named model goes to its provider first.
+- A team can run an A/B test: each request is put in a group (by `user` hash, or at random), that group's provider is tried first, and the group is recorded in the trace. The setting is read in the same query as the API key.
 - Each provider gets 2 attempts with backoff. A `retry-after` above 2 s, or a 401, 403 or 404, moves on at once. Connect timeout 5 s, read timeout 20 s.
 - Streams can fall back only until the first chunk arrives. A later failure is reported inside the stream.
 - The breaker opens after 5 consecutive failures (5xx, 429, timeout, 401, 403, 404). After 30 s one probe passes: success closes it, failure reopens it. If every circuit is open the gateway still tries, so it never refuses without asking a provider.
@@ -64,6 +65,7 @@ erDiagram
     teams ||--o{ api_keys : has
     teams ||--o{ traces : makes
     teams ||--o| shadows : "may trial"
+    teams ||--o| split_tests : "may split"
     teams ||--o{ shadow_results : produces
     prompts ||--o{ prompt_versions : has
     orders ||--o| refunds : "may have"

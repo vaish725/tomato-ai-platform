@@ -1,5 +1,6 @@
 """Routing policies, fallback and circuit breaker (providers speak OpenAI)."""
 import asyncio
+import hashlib
 import itertools
 import random
 import time
@@ -103,6 +104,13 @@ def chain_for(model: str, policy: str, providers: dict[str, Provider],
     chain = sorted(providers.values(), key=keys.get(policy, keys["fastest"]))
     # A named model goes to its owner first; the rest remain as fallbacks
     return sorted(chain, key=lambda p: p.model != model)
+
+
+def pick_arm(percent_b: int, user: str | None) -> str:
+    """"a" or "b". The same user always lands in the same group."""
+    bucket = (int(hashlib.sha256(user.encode()).hexdigest()[:8], 16) % 100
+              if user else random.randrange(100))
+    return "b" if bucket < percent_b else "a"
 
 
 def adapt(body: dict, provider: Provider) -> dict:
