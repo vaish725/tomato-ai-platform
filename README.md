@@ -10,6 +10,24 @@ An internal LLM gateway: one OpenAI-compatible endpoint for every team, with rou
 
 Both providers run on free tiers, so a daily quota can run out; the gateway then falls back to the other one.
 
+## Feature status
+| Requirement | What works | State |
+|---|---|---|
+| M1 Gateway | Chat completions, streaming, tool calls, 2 providers, team keys | Done |
+| M2 Resilience | Routing policies, retries, fallback, circuit breaker, chaos header | Done |
+| M3 Budgets | Token and INR budgets, per-key rate limits, usage accounting | Done |
+| M4 Semantic cache | Per team, threshold and TTL, hit rate at `GET /v1/cache/stats` | Done |
+| M5 Guardrails | PII redaction, blocked topics, JSON schema repair | Done |
+| M6 Prompts and evals | Versioned prompts, promotion, datasets, comparison runs | Done |
+| M7 Observability | Async traces, p50/p95, errors, spend by team | Done |
+| M8 Reference agent | Refund agent with tools on a mock orders database | Done |
+| G1 Admin UI | Teams, keys, budgets, policies | Done |
+| G2 Load test | 50 concurrent streams, median overhead p95 under 50 ms | Done |
+| G3 Shadow traffic | Comparison report | Done |
+| Bonus: MCP server | Read-only platform questions | Done |
+| Bonus: A/B routing | Online metrics per group | Done |
+| Bonus: Hindi PII | Devanagari digits, numbers in words, names after "मेरा नाम"; not addresses | Done |
+
 ## Test logins
 - **Dashboard:** the live admin token is sent with the submission and is not stored in this repository. Locally it is `local-admin`.
 - **Gateway:** get an API key from the test hook, then call it like OpenAI.
@@ -28,7 +46,7 @@ Needs Docker.
 cp .env.example .env   # add GEMINI_API_KEY and/or GROQ_API_KEY
 docker compose up --build
 ```
-The gateway is on `http://localhost:8000` and the dashboard on `http://localhost:8001`. Without a provider key everything starts, but chat requests return 503. Every setting is listed with a comment in [.env.example](.env.example).
+The gateway is on `http://localhost:8000` and the dashboard on `http://localhost:8001`. Without a provider key everything starts, but chat requests return 503. Without a Gemini key the cache matches identical text only. Every setting is listed with a comment in [.env.example](.env.example).
 
 ## Tests
 Python 3.12 or newer. No keys or services needed.
@@ -37,17 +55,8 @@ pip install -r requirements.txt
 python -m pytest
 ```
 
-## Admin UI
-| Page | What it does |
-|---|---|
-| Home | Requests, response time, spend, failures, saved answers |
-| Requests | Every request and what happened to it |
-| Teams | Keys, rate limits, budgets, blocked topics, routing policy |
-| Instructions | Prompt versions and which one is live |
-| Quality tests | Compare prompt versions across models |
-| Silent trial | Shadow traffic setup and comparison |
-| Split test | A/B routing setup and comparison |
-| Try it | Chat or refund agent, with a simulated outage, showing what the gateway did |
+## Dashboard
+Home, Requests (traces), Teams (keys, limits, policy), Instructions (prompts), Quality tests (evals), Silent trial (shadow), Split test (A/B) and Try it (chat and refund agent, with a simulated outage).
 
 ## Prompts and evals
 On the control service, with `Authorization: Bearer $ADMIN_TOKEN`:
@@ -94,15 +103,15 @@ Overhead is client time minus provider time, timed from the moment the request i
 
 | Traffic | Cache | First token p50 / p95 / p99 (ms) |
 |---|---|---|
-| Staggered starts (default) | off | 6 / 11 / 35 |
-| Staggered starts (default) | on | 8 / 14 / 62 |
-| All 50 at the same instant (`JITTER=0`) | off | 7 / 17 / 23 |
-| All 50 at the same instant | on | 14 / 43 / 53 |
-| Same instant, 4 workers (`WORKERS=4`) | on | 8 / 15 / 18 |
+| Staggered starts (default) | off | 6 / 10 / 36 |
+| Staggered starts (default) | on | 8 / 14 / 50 |
+| All 50 at the same instant (`JITTER=0`) | off | 8 / 24 / 41 |
+| All 50 at the same instant | on | 12 / 46 / 60 |
+| Same instant, 4 workers (`WORKERS=4`) | on | 8 / 18 / 25 |
 
 The median run meets p95 under 50 ms in every case with one gateway worker, as deployed. Single runs on the laptop varied widely, with p95 reaching several hundred ms when the machine was busy.
 
-Two changes got simultaneous bursts under the target: the provider client uses 8 small connection pools, because httpx rescans its whole pool on every request, and `sniffio` is installed, because httpx otherwise searches the disk for it on every call.
+Bursts got under the target by splitting provider connections into 8 small pools (httpx rescans its whole pool on every request) and installing `sniffio`.
 
 ## AI usage log
 Built with an AI coding assistant (Claude Code). I set the scope and order of work, reviewed the running product, and decided what to commit. The assistant wrote code, tests and documentation and ran the checks.
@@ -113,24 +122,7 @@ Built with an AI coding assistant (Claude Code). I set the scope and order of wo
 | 23 | Routing, fallback, circuit breaker, budgets, rate limits, guardrails |
 | 24 | Semantic cache, traces, metrics |
 | 25 | Prompt registry, evals, refund agent, admin UI, load test, shadow traffic, MCP server |
-| 26 | Hindi PII, UI polish, documentation |
+| 26 | Hindi PII, UI polish, A/B routing, documentation |
 
 Problems found by using the product and fixed: the chat invented phone numbers and emails (now constrained and filtered), pages were unclear to new users (rewritten in plain language), and the MCP tool was sent the wrong date across time zones (input restricted).
 
-## Status
-| Feature | State |
-|---|---|
-| Chat completions, streaming, tool calls, team keys | Done |
-| Routing policies, fallback, circuit breaker, chaos header | Done |
-| Token and INR budgets, per-key rate limits, usage accounting | Done |
-| PII redaction, blocked topics, JSON schema repair | Done |
-| Hindi PII: Devanagari digits, numbers in words, names after "मेरा नाम" (addresses not covered) | Done |
-| Per-team semantic cache with TTL and hit rate (`GET /v1/cache/stats`) | Done |
-| Request traces (queue and worker), dashboard with p50/p95, errors, spend by team | Done |
-| Prompt registry with promotion, eval datasets and comparison runs | Done |
-| Refund agent with tools on a mock orders database | Done |
-| Admin UI for teams, keys, budgets and policies | Done |
-| Load test with 50 concurrent streams | Done; median p95 under 50 ms |
-| Shadow traffic with comparison report | Done |
-| MCP server over the platform | Done |
-| A/B routing | Done |
