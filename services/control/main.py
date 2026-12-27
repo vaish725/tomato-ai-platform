@@ -18,6 +18,7 @@ from services.control import mcp
 from services.gateway.guardrails import redact
 from shared.config import Settings, load_settings
 from shared.db import (ApiKey, Base, Dataset, EvalRun, Order, Prompt, PromptVersion,
+                       Refund,
                        Shadow, ShadowResult, SplitTest, Team, Trace, create_team, issue_key, seed_orders,
                        seed_sample)
 
@@ -494,6 +495,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with app.state.sessions() as session:
             rows = await session.scalars(select(Order).order_by(Order.id))
             return [as_dict(order) for order in rows]
+
+    @app.post("/api/agent/reset", dependencies=registry)
+    async def reset_refunds():
+        # The orders are mock data; clearing lets the next person try them
+        async with app.state.sessions() as session:
+            done = await session.execute(delete(Refund))
+            await session.commit()
+        return {"cleared": done.rowcount}
 
     @app.post("/api/agent/refund", dependencies=registry)
     async def refund_agent(body: Question):

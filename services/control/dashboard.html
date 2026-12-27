@@ -465,6 +465,16 @@
     const orderCard = card(h("h2", {}, "Sample orders you can ask about"), table([["Order", o => o.id],
       ["Customer", o => o.customer], ["Item", o => o.item], ["Amount", o => money(o.amount_inr)],
       ["Status", o => o.status], ["Delivered (days ago)", o => o.delivered_days_ago ?? "-"]], orders));
+    const cleared = h("small", {role: "status"});
+    const reset = button("Reset refunds", async () => {
+      try {
+        await api("POST", "/api/agent/reset");
+        cleared.textContent = " All orders can be refunded again.";
+      } catch (error) {
+        cleared.textContent = " " + error.message;
+      }
+    }, "plain");
+    orderCard.append(h("p", {}, reset, cleared));
     mode.onchange = () => {
       const agent = mode.value === "Refund agent";
       chatOnly.forEach(node => node.hidden = agent);
@@ -488,6 +498,7 @@
       add(h("div", {className: "msg me"}, text));
       add(waiting);
       send.disabled = mode.disabled = true;
+      cleared.textContent = "";
       try {
         if (mode.value === "Chat") {
           const r = await api("POST", "/api/playground",

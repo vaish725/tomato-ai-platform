@@ -77,7 +77,7 @@ Use Try it in the dashboard, or `POST /api/agent/refund` on the control service:
 {"customer": "asha", "message": "Refund order ORD-1001, it arrived cold"}
 ```
 Every model call goes through the gateway as team `refund-agent`, so it shows up in traces.
-The refund policy is enforced by the tools: own orders only, delivered within 7 days or cancelled, one refund per order, above Rs 2000 goes to human review.
+The refund policy is enforced by the tools: own orders only, delivered within 7 days or cancelled, one refund per order, above Rs 2000 goes to human review. **Reset refunds** on Try it (`POST /api/agent/reset`) clears them for the next tester.
 
 ## A/B routing
 The Split test page (or `PUT /api/teams/{id}/split` with `{"provider_a": "gemini", "provider_b": "groq", "percent_b": 50}`) sends a share of a team's messages to each provider. It applies to requests that leave the model to the gateway; a `user` field keeps each user in one group, and the reply carries `x-tomato-arm`. The semantic cache is off for the team while a test runs. `GET /api/split` compares failures, backup use, latency and cost.

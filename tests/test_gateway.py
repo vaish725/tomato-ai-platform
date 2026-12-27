@@ -487,6 +487,17 @@ def test_refund_agent(client):
             assert big["refund_status"] == "pending_review"
         client.portal.call(work)
 
+        reset = control.post("/api/agent/reset", headers=ADMIN)
+        assert reset.json() == {"cleared": 2}
+        assert control.post("/api/agent/reset").status_code == 401
+        client.portal.call(work_again, sessions)
+
+
+async def work_again(sessions):
+    again = await run_tool(sessions, "asha", "issue_refund",
+                           {"order_id": "ORD-1001"})
+    assert again["refund_status"] == "issued"
+
 
 def test_admin_teams_and_keys(client):
     with TestClient(control_app(client.settings)) as control:
