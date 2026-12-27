@@ -405,6 +405,46 @@
         card("No results yet. Set up a trial, then send messages from Try it."), samples), form)];
   }
 
+  async function split() {
+    const [tests, teams] = await Promise.all([get("/api/split"), get("/api/teams")]);
+    const AI = {gemini: "Google Gemini", groq: "Groq"};
+    const people = teams.filter(t => !isTest(t));
+    const team = options(people.map(t => [String(t.id), t.name]));
+    const first = options(Object.entries(AI), "gemini");
+    const second = options(Object.entries(AI), "groq");
+    const share = h("input", {type: "number", min: 1, max: 99, value: 50, required: true});
+    // Show what the chosen team is running now
+    const current = () => {
+      const running = tests.find(t => String(t.team_id) === team.value);
+      first.value = running ? running.provider_a : "gemini";
+      second.value = running ? running.provider_b : "groq";
+      share.value = running ? running.percent_b : 50;
+    };
+    team.onchange = current;
+    current();
+    const put = body => change(() => api("PUT", `/api/teams/${team.value}/split`, body));
+    const start = event => {
+      event.preventDefault();
+      put({provider_a: first.value, provider_b: second.value, percent_b: Number(share.value)});
+    };
+    const form = card(h("h2", {}, "Start a test"), people.length ? h("form", {onsubmit: start},
+      field("Team", team), field("Group A uses", first), field("Group B uses", second),
+      field("% of messages to group B", share), h("button", {}, "Start"), " ",
+      button("Stop", () => put({provider_a: ""}), "plain")) : h("a", {href: "#Teams"}, "First create a team"));
+    const seconds = ms => ms ? (ms / 1000).toFixed(1) + " s" : "-";
+    const report = t => card(h("h2", {}, t.team + ": " + AI[t.provider_a] + " vs " + AI[t.provider_b]),
+      h("small", {}, Math.min(t.a.requests, t.b.requests) < 30 ?
+        "Too early to judge: wait for 30 messages in each group." : "Both groups have enough messages to compare."),
+      table([["", x => x[0]], ["A: " + AI[t.provider_a], x => x[1]], ["B: " + AI[t.provider_b], x => x[2]]],
+        [["Messages", "requests"], ["Failed", "failed"], ["Needed the backup AI", "fallbacks"],
+          ["Typical time", "p50_ms", seconds], ["Slowest 5%", "p95_ms", seconds], ["Cost per 1,000 messages", "cost_inr", v => money(v * 1000)]]
+          .map(([label, key, show = String]) => [label, show(t.a[key]), show(t.b[key])])));
+    return [head("Split test", "Send some messages to each AI and see which does better.",
+      button("Refresh", show, "plain")),
+      h("div", {className: "split"}, h("div", {style: "min-width:0"}, tests.length ? tests.map(report) :
+        card("No test is running. Start one, then send messages from Try it.")), form)];
+  }
+
   let playground_view = null;  // built once so the conversation survives navigation
   async function playground() {
     const orders = await get("/api/agent/orders");
@@ -497,9 +537,11 @@
   }
 
   const pages = {Overview: overview, Traces: traces, Teams: teams, Prompts: prompts, Evals: evals,
-    Shadow: shadow, Playground: playground};
+    Shadow: shadow, Split: split,
+    Playground: playground};
   const MENU = {Overview: "Home", Traces: "Requests", Teams: "Teams", Prompts: "Instructions",
-    Evals: "Quality tests", Shadow: "Silent trial", Playground: "Try it"};
+    Evals: "Quality tests", Shadow: "Silent trial", Split: "Split test",
+    Playground: "Try it"};
   $("nav").append(...Object.keys(pages).map(name => h("a", {href: "#" + name}, MENU[name])));
 
   let shown = 0;  // ignore a slow page that was left before it loaded

@@ -46,6 +46,7 @@ python -m pytest
 | Instructions | Prompt versions and which one is live |
 | Quality tests | Compare prompt versions across models |
 | Silent trial | Shadow traffic setup and comparison |
+| Split test | A/B routing setup and comparison |
 | Try it | Chat or refund agent, with a simulated outage, showing what the gateway did |
 
 ## Prompts and evals
@@ -68,6 +69,9 @@ Use Try it in the dashboard, or `POST /api/agent/refund` on the control service:
 ```
 Every model call goes through the gateway as team `refund-agent`, so it shows up in traces.
 The refund policy is enforced by the tools: own orders only, delivered within 7 days or cancelled, one refund per order, above Rs 2000 goes to human review.
+
+## A/B routing
+The Split test page (or `PUT /api/teams/{id}/split` with `{"provider_a": "gemini", "provider_b": "groq", "percent_b": 50}`) sends a share of a team's messages to each provider. It applies to requests that leave the model to the gateway; a `user` field keeps each user in one group, and the reply carries `x-tomato-arm`. The semantic cache is off for the team while a test runs. `GET /api/split` compares failures, backup use, latency and cost.
 
 ## Shadow traffic
 The Silent trial page (or `PUT /api/teams/{id}/shadow`) also sends a share of a team's messages to a second provider after the user has been answered. `GET /api/shadow` (control service, admin token) compares the two on failures, latency, cost and wording overlap. Trial calls use provider quota but are not charged to the team, and are skipped when 20 are already running.
@@ -129,4 +133,4 @@ Problems found by using the product and fixed: the chat invented phone numbers a
 | Load test with 50 concurrent streams | Done; median p95 under 50 ms |
 | Shadow traffic with comparison report | Done |
 | MCP server over the platform | Done |
-| A/B routing | Not done |
+| A/B routing | Done |
