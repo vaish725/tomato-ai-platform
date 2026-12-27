@@ -493,8 +493,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/agent/orders", dependencies=registry)
     async def orders():
         async with app.state.sessions() as session:
-            rows = await session.scalars(select(Order).order_by(Order.id))
-            return [as_dict(order) for order in rows]
+            rows = await session.execute(
+                select(Order, Refund.status)
+                .outerjoin(Refund, Refund.order_id == Order.id)
+                .order_by(Order.id))
+            return [{**as_dict(order), "refund": refund}
+                    for order, refund in rows]
 
     @app.post("/api/agent/reset", dependencies=registry)
     async def reset_refunds():

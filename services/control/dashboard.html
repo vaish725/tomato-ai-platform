@@ -445,10 +445,14 @@
         card("No test is running. Start one, then send messages from Try it.")), form)];
   }
 
+  let fill_orders;  // redraws the sample orders
   let playground_view = null;  // built once so the conversation survives navigation
   async function playground() {
     const orders = await get("/api/agent/orders");
-    if (playground_view) return playground_view;
+    if (playground_view) {
+      fill_orders(orders);
+      return playground_view;
+    }
     const mode = options([["Chat", "Support chat"], ["Refund agent", "Refund assistant"]]);
     const model = options([["auto", "Pick for me"], ["gemini-flash-lite-latest", "Google Gemini"],
       ["openai/gpt-oss-20b", "Groq"]]);
@@ -462,13 +466,20 @@
     const send = h("button", {}, "Send");
     const chatOnly = [field("Which AI", model), field("Reuse saved answers", cache)];
     const agentOnly = [field("Customer", customer)];
-    const orderCard = card(h("h2", {}, "Sample orders you can ask about"), table([["Order", o => o.id],
+    const sheet = h("div");
+    const REFUND = {issued: "refunded", pending_review: "in review"};
+    fill_orders = rows => sheet.replaceChildren(table([["Order", o => o.id],
       ["Customer", o => o.customer], ["Item", o => o.item], ["Amount", o => money(o.amount_inr)],
-      ["Status", o => o.status.replace("_", " ")], ["Delivered (days ago)", o => o.delivered_days_ago ?? "-"]], orders));
+      ["Status", o => o.status.replace("_", " ")], ["Delivered (days ago)", o => o.delivered_days_ago ?? "-"],
+      ["Refund", o => REFUND[o.refund] || "-"]], rows));
+    fill_orders(orders);
+    const orderCard = card(h("h2", {}, "Sample orders you can ask about"), sheet);
+    const redraw = async () => fill_orders(await get("/api/agent/orders"));
     const cleared = h("small", {role: "status"});
     const reset = button("Reset refunds", async () => {
       try {
         await api("POST", "/api/agent/reset");
+        await redraw();
         cleared.textContent = " All orders can be refunded again.";
       } catch (error) {
         cleared.textContent = " " + error.message;
@@ -521,6 +532,7 @@
           add(h("div", {className: "msg"}, r.reply));
           inspect(r.calls.map((c, i) => ["AI step " + (i + 1), [`${c.provider}, ${money(c.cost_inr)} `,
             c.fallback ? badge("Backup AI used", "warn") : ""]]));
+          await redraw();
         }
       } catch (error) {
         add(h("div", {className: "msg"}, error.message));

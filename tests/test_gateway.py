@@ -487,6 +487,11 @@ def test_refund_agent(client):
             assert big["refund_status"] == "pending_review"
         client.portal.call(work)
 
+        def refunds():
+            rows = control.get("/api/agent/orders", headers=ADMIN).json()
+            return [row["refund"] for row in rows]
+
+        assert refunds() == ["issued", "pending_review", None, None, None]
         reset = control.post("/api/agent/reset", headers=ADMIN)
         assert reset.json() == {"cleared": 2}
         assert control.post("/api/agent/reset").status_code == 401
