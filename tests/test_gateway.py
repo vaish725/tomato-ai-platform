@@ -481,7 +481,7 @@ def test_refund_agent(client):
                                       {"order_id": order})
             assert "already" in (await attempt("ORD-1001"))["error"]
             assert "no such" in (await attempt("ORD-2002"))["error"]
-            assert "in_transit" in (await attempt("ORD-1003"))["error"]
+            assert "in transit" in (await attempt("ORD-1003"))["error"]
             assert "window" in (await attempt("ORD-2001", "ravi"))["error"]
             big = await attempt("ORD-1002")
             assert big["refund_status"] == "pending_review"

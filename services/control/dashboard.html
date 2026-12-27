@@ -464,7 +464,7 @@
     const agentOnly = [field("Customer", customer)];
     const orderCard = card(h("h2", {}, "Sample orders you can ask about"), table([["Order", o => o.id],
       ["Customer", o => o.customer], ["Item", o => o.item], ["Amount", o => money(o.amount_inr)],
-      ["Status", o => o.status], ["Delivered (days ago)", o => o.delivered_days_ago ?? "-"]], orders));
+      ["Status", o => o.status.replace("_", " ")], ["Delivered (days ago)", o => o.delivered_days_ago ?? "-"]], orders));
     const cleared = h("small", {role: "status"});
     const reset = button("Reset refunds", async () => {
       try {

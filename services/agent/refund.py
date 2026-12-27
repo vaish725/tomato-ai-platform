@@ -61,7 +61,8 @@ def details(order: Order) -> dict:
 async def refund(session, order: Order, reason: str) -> dict:
     """The policy lives here, so no prompt can talk the agent past it."""
     if order.status not in ("delivered", "cancelled"):
-        return {"error": f"not refundable while {order.status}"}
+        state = order.status.replace("_", " ")  # shown to people
+        return {"error": f"not refundable while {state}"}
     if (order.delivered_days_ago or 0) > WINDOW_DAYS:
         return {"error": f"outside the {WINDOW_DAYS} day refund window"}
     status = "issued" if order.amount_inr <= AUTO_LIMIT else "pending_review"
